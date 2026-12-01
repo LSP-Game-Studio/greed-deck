@@ -3,6 +3,7 @@ import { cell, createUi, fixedMeasure } from '@dream/ui';
 import type { Rgba, Ui } from '@dream/ui';
 import { bank, cardOf, chooseRoute, createMeta, extract, flip, proceed, settleRaid, startRaid, takeLoot } from '@greed/kernel';
 import type { RaidState } from '@greed/kernel';
+import { finishRaid, makeBot } from '@greed/sim';
 import { buildHud } from './hud';
 import type { HudHost } from './hud';
 
@@ -14,7 +15,7 @@ function host(over: Partial<HudHost> = {}): HudHost {
     meta: createMeta(5),
     raid: null,
     settlement: null,
-    cells: { noise: cell(0), noiseColor: cell<Rgba>(white), progress: cell(0), progressTrail: cell(0) },
+    cells: { noise: cell(0), noiseColor: cell<Rgba>(white), progress: cell(0), progressTrail: cell(0), pop: cell(1) },
     toast: null,
     locked: false,
     act: () => {},
@@ -128,5 +129,35 @@ describe('界面', () => {
     const ui = show(h);
     expect(ui.find('debrief-cash')?.text).toBe(`$${h.settlement.cash}`);
     expect(ui.find('btn-home')).not.toBeNull();
+  });
+});
+
+describe('界面：机器人打的每一步都搭得出来', () => {
+  it('30 趟，每一步之后重建界面树（选路、房间、待定的选择、分赃、奔逃、结束）', () => {
+    const ui = createUi({ measure: fixedMeasure, glyphs: '0123456789', sprites: {} });
+    ui.resize(1600, 900, 1);
+    const seen = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      const h = host({ screen: 'raid' });
+      h.meta.seed = 1000 + i * 77;
+      // 带上会弹出选择的牌：抛砖引玉
+      h.meta.stash.push({ uid: 900, id: 'brickbait', up: false }, { uid: 901, id: 'smoke', up: true });
+      h.meta.loadout.push(900, 901);
+      const s = (h.raid = startRaid(h.meta));
+      const bot = makeBot({ style: i % 2 === 0 ? 'greedy' : 'cautious', loot: i % 3 === 0 ? 'all' : 'smart', payoff: true });
+      for (let step = 0; step < 600 && s.phase !== 'done'; step++) {
+        finishRaid(s, bot, {}, 1);
+        seen.add(s.pending !== null ? `pending:${s.pending.t}` : s.phase);
+        ui.render(buildHud(h));
+        ui.draw();
+      }
+      expect(s.phase).toBe('done');
+      h.settlement = settleRaid(h.meta, s);
+      h.screen = 'debrief';
+      ui.render(buildHud(h));
+      ui.draw();
+      expect(ui.find('btn-home')).not.toBeNull();
+    }
+    for (const phase of ['route', 'room', 'loot', 'escape', 'done']) expect(seen.has(phase), phase).toBe(true);
   });
 });

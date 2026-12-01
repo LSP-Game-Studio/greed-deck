@@ -50,6 +50,8 @@ export interface HudCells {
   progress: Cell<number>;
   /** 这一回合攒的进度（算上的话进度条到哪） */
   progressTrail: Cell<number>;
+  /** 噪音和爆牌率那两个大数字：牌落地时鼓一下（1 = 原样） */
+  pop: Cell<number>;
 }
 
 /** 界面要看的东西、能做的事 */
@@ -286,14 +288,14 @@ function turnPanel(h: HudHost, s: RaidState): UiNode {
     ]);
   });
   return panel({ key: 'turn', id: 'hud-turn', layout: { inset: { left: 16, top: 138 }, width: 300, gap: 8 } }, [
-    row({ layout: { align: 'end', gap: 8 } }, [T('本回合噪音', 14, C.inkSoft), spacer(), T(`${t.noise}`, 34, riskColor(t.noise / Math.max(1, cap)), 700, { id: 'hud-noise', wrap: false }), T(`/ ${cap}`, 18, C.inkSoft, 700, { wrap: false })]),
+    row({ layout: { align: 'end', gap: 8 } }, [T('本回合噪音', 14, C.inkSoft), spacer(), text(`${t.noise}`, { id: 'hud-noise', font: font(34, 700), color: riskColor(t.noise / Math.max(1, cap)), wrap: false, scale: h.cells.pop }), T(`/ ${cap}`, 18, C.inkSoft, 700, { wrap: false })]),
     bar(h.cells.noise, { fill: h.cells.noiseColor, back: C.buttonPress, radius: 8, layout: { height: 16 } }),
     row({ layout: { align: 'center', gap: 8 } }, [T(`这回合攒的${unit}`, 14, C.inkSoft), spacer(), T(`+${t.gain}`, 24, C.gold, 700, { id: 'hud-gain', wrap: false })]),
     hr(),
     row({ layout: { align: 'center', gap: 8 } }, [
       col({ layout: { gap: 0 } }, [T('下一张爆牌率', 14, C.inkSoft), T(topKnown !== null ? `牌库顶亮着：${cardName(topKnown)}` : `牌库还剩 ${s.draw.length > 0 ? s.draw.length : s.discard.length} 张`, 12, topKnown !== null ? C.cyan : C.inkDim)]),
       spacer(),
-      T(pct(p), 38, riskColor(p), 700, { id: 'hud-bust', wrap: false }),
+      text(pct(p), { id: 'hud-bust', font: font(38, 700), color: riskColor(p), wrap: false, scale: h.cells.pop }),
     ]),
     T(hot > 0 ? `手热：下一张（第 ${nextPos} 张）工具牌 ${unit} +${hot}` : `手热：第 4 张起每张工具牌 ${unit} +1，第 6 张起 +2`, 12, hot > 0 ? C.orange : C.inkDim, hot > 0 ? 700 : 400),
     ...(t.capBonus > 0 ? [T(`上限已抬高 +${t.capBonus}`, 12, C.cyan, 700)] : []),
@@ -371,7 +373,11 @@ function coachLine(s: RaidState): UiNode {
   const p = nextBustChance(s);
   let msg: string;
   let color: Rgba = C.inkSoft;
-  if (s.row.length === 0) {
+  const last = s.row.length > 0 ? cardOf(s, s.row[s.row.length - 1]!) : null;
+  if (escaping && last !== null && last.loot && canDrop(s)) {
+    msg = `刚翻出【${lootDef(last.id).name}】：留着它占 ${s.turn.rowNoise[s.turn.rowNoise.length - 1] ?? 0} 点噪音；割肉 [D] 损失 ${money(lootValue(last))}。还差 ${remaining} 步。`;
+    color = C.orange;
+  } else if (s.row.length === 0) {
     msg = left > 1 ? `还差 ${remaining} ${unit}，钟还剩 ${left} 回合。翻牌开始这一回合。` : left === 1 ? `还差 ${remaining} ${unit}，这是钟里的最后一回合：做不完就开始涨警戒。` : `已经超时：每多一回合警戒 +1。还差 ${remaining} ${unit}，尽快做完。`;
     if (left <= 1) color = C.orange;
   } else if (p <= 0) {
@@ -647,7 +653,7 @@ function hideoutScreen(h: HudHost): UiNode {
         row({ layout: { gap: 22 } }, [stat('单趟最高', money(m.stats.bestHaul), C.ink, 16), stat('累计到手', money(m.stats.totalCash), C.ink, 16)]),
       ]),
       panel({ layout: { gap: 6, grow: 1 } }, [T('规矩', 17, C.ink, 700), ...RULES.map((r, i) => row({ key: `r${i}`, layout: { gap: 8, align: 'start' } }, [T(`${i + 1}`, 13, C.gold, 700, { layout: { width: 14, shrink: 0 } }), T(r, 13, C.inkSoft, 400, { layout: { grow: 1 } })]))]),
-      button('btn-start', `出发：第 ${m.raidNum} 趟`, () => h.act('start'), { kind: 'primary', h: 66, size: 26, sub: '[回车]' }),
+      button('btn-start', `出发：第 ${m.raidNum} 趟`, () => h.act('start'), { kind: 'primary', h: 66, size: 26, sub: '[回车]　　[M] 静音' }),
     ]),
     col({ layout: { grow: 1, gap: 14 } }, [
       panel({ layout: { gap: 8 } }, [

@@ -79,6 +79,31 @@ function check(what, ok, detail = '') {
 }
 const cheat = (fn, ...args) => page.evaluate((f, a) => window.__game.cheat[f](...a), fn, args);
 
+/** 在页面里跑：机器人走一步（很朴素的打法：爆牌率过三成四就收手，隔一件拿一件，警戒到 2 或做完 3 间就撤）。返回 true = 到结算了 */
+function botStep() {
+  const g = window.__game;
+  const st = g.state();
+  const s = g.raid();
+  if (st.screen === 'debrief') return true;
+  if (st.screen === 'hideout') return void g.act('start');
+  if (s.pending) return void g.act('pending', s.pending.t === 'bustDrop' ? s.pending.uid : s.pending.options[0]);
+  if (s.phase === 'route') {
+    if (s.cleared >= 1 && (s.heat >= 2 || s.routes.length === 0 || s.cleared >= 3)) return void g.act('extract');
+    return void g.act('route', (s.cleared * 2 + s.tier) % s.routes.length);
+  }
+  if (s.phase === 'loot') {
+    const i = s.offer.items.findIndex((x) => x.state === 'pending');
+    if (i >= 0) return void g.act(i % 2 === 0 ? 'take' : 'skip', i);
+    if (!s.offer.drafted) return void g.act('draft', s.tier % 3);
+    return void g.act('proceed');
+  }
+  if (st.bust > 0.2 && st.bust < 1 && s.revealed === 0 && s.gadgets.peek > 0) return void g.act('gadget', 'peek');
+  if (st.bust >= 1 && s.gadgets.bury > 0 && s.draw.length >= 2) return void g.act('gadget', 'bury');
+  if (st.row > 0 && st.bust > 0.34) return void g.act('bank');
+  if (!g.act('flip')) g.act('bank');
+  return false;
+}
+
 let exitCode = 0;
 try {
   page = await browser.newPage();
@@ -251,6 +276,33 @@ try {
   s = await state();
   check('超时到顶：被抓，没上保险的没收，装备牌也没了', s.screen === 'debrief' && s.outcome === 'caught' && s.settlement.gearLost.length === 1, `outcome ${s.outcome}`);
   await shot('18-caught');
+
+  // ── 机器人连打三趟（动画快进）：把没专门点到的路也走一走——通风管、红房、手法、抛砖引玉、牌库翻空了洗回来 ──
+  await page.goto(`${base}/?seed=21&fresh=1&mute=1&fast=1`, { waitUntil: 'load' });
+  await page.waitForFunction('window.__ready === true', { timeout: 60000 });
+  await cheat('cash', 5000);
+  await sleep(100);
+  // 买满黑市、把装备栏扩到头：带着一堆牌进去
+  for (let i = 0; i < 5; i++) await page.evaluate((k) => window.__game.act('buy', k), i);
+  await page.evaluate(() => window.__game.act('buyGear'));
+  const outcomes = [];
+  for (let raid = 0; raid < 3; raid++) {
+    let steps = 0;
+    for (; steps < 900; steps++) {
+      await page.waitForFunction(() => window.__game.busy() === false, { timeout: 15000 });
+      const done = await page.evaluate(botStep);
+      if (done === true) break;
+    }
+    s = await state();
+    outcomes.push(`${s.outcome} / ${s.cleared} 间 / 到手 ${s.settlement?.cash ?? '?'} / ${steps} 步`);
+    check(`机器人第 ${raid + 1} 趟打到了结算`, s.screen === 'debrief' && (s.outcome === 'extracted' || s.outcome === 'caught'), outcomes[raid]);
+    if (raid === 2) {
+      await sleep(400);
+      await shot('19-bot-debrief');
+    }
+    await page.evaluate(() => window.__game.act('home'));
+    await sleep(120);
+  }
 } catch (e) {
   problems.push(`[qa] ${e.stack ?? e}`);
   try {

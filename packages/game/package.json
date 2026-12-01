@@ -11,5 +11,8 @@
     "@dream/procgen": "workspace:*",
     "@dream/ui": "workspace:*",
     "@greed/kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "@greed/sim": "workspace:*"
   }
 }

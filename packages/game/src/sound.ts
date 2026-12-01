@@ -18,6 +18,8 @@ export interface Sound {
   extracted(): void;
   caught(): void;
   deny(): void;
+  /** 开 / 关声音；返回现在是不是静音 */
+  toggleMute(): boolean;
   /** 调试：一共出过几声 */
   readonly played: number;
 }
@@ -29,6 +31,9 @@ export class NullSound implements Sound {
     this.played++;
   }
   unlock(): void {}
+  toggleMute(): boolean {
+    return true;
+  }
   click(): void { this.n(); }
   flip(): void { this.n(); }
   land(): void { this.n(); }
@@ -50,7 +55,14 @@ export class SynthSound implements Sound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private muted = false;
   played = 0;
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.master !== null) this.master.gain.value = this.muted ? 0 : 0.5;
+    return this.muted;
+  }
 
   unlock(): void {
     if (this.ctx !== null) {
@@ -60,7 +72,7 @@ export class SynthSound implements Sound {
     try {
       const ctx = new AudioContext();
       const master = ctx.createGain();
-      master.gain.value = 0.5;
+      master.gain.value = this.muted ? 0 : 0.5;
       master.connect(ctx.destination);
       const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const d = buf.getChannelData(0);

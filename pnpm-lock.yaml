@@ -127,6 +127,10 @@ importers:
       '@greed/kernel':
         specifier: workspace:*
         version: link:../kernel
+    devDependencies:
+      '@greed/sim':
+        specifier: workspace:*
+        version: link:../../tools/sim
 
   packages/kernel: {}
 

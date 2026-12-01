@@ -103,7 +103,7 @@ export class Game implements HudHost {
   raid: RaidState | null = null;
   settlement: Settlement | null = null;
   toast: { text: string; color: Rgba } | null = null;
-  readonly cells: HudCells = { noise: cell(0), noiseColor: cell<Rgba>(C.green), progress: cell(0), progressTrail: cell(0) };
+  readonly cells: HudCells = { noise: cell(0), noiseColor: cell<Rgba>(C.green), progress: cell(0), progressTrail: cell(0), pop: cell(1) };
 
   private readonly r: Renderer;
   private readonly canvas: HTMLCanvasElement;
@@ -197,6 +197,7 @@ export class Game implements HudHost {
     if (Math.abs(c.noise.value - t.noise) > 1e-4) c.noise.set(c.noise.value + (t.noise - c.noise.value) * k);
     if (Math.abs(c.progress.value - t.progress) > 1e-4) c.progress.set(c.progress.value + (t.progress - c.progress.value) * k);
     if (Math.abs(c.progressTrail.value - t.trail) > 1e-4) c.progressTrail.set(c.progressTrail.value + (t.trail - c.progressTrail.value) * k);
+    if (c.pop.value > 1) c.pop.set(Math.max(1, c.pop.value - step * 1.6));
     if (this.dirty) {
       this.dirty = false;
       this.refresh();
@@ -434,6 +435,8 @@ export class Game implements HudHost {
             if (c.loot) this.scene.flash([1, 0.25, 0.15], 2.2, 0.22);
             else if (e.noiseDelta >= 3) this.scene.flash([1, 0.6, 0.2], 1.6, 0.18);
             if (e.noiseDelta >= 3 || c.loot) this.shake = Math.max(this.shake, 0.006);
+            // 数字跟着牌落地鼓一下：加的噪音越多鼓得越大
+            this.cells.pop.set(1.12 + Math.max(0, e.noiseDelta) * 0.07);
             this.dirty = true;
           });
           d += 0.04;
@@ -618,6 +621,11 @@ export class Game implements HudHost {
       else if (inTurn && e.code === 'Digit2') this.act('gadget', 'bury');
       else if (inTurn && e.code === 'Digit3') this.act('gadget', 'muffle');
       else if (inTurn && e.code === 'KeyD') this.act('drop');
+      else if (e.code === 'KeyM') {
+        this.sound.unlock();
+        const muted = this.sound.toggleMute();
+        this.say(muted ? '静音' : '声音开', C.inkSoft, 0.9);
+      }
     });
   }
 
