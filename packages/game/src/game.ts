@@ -72,6 +72,8 @@ export interface GameOptions {
 
 const SAVE_KEY = 'greed-deck.meta.v1';
 const FLIP_SECONDS = 0.32;
+/** 16:9 时相机离台面多远（和 scene.ts 的取景一致） */
+const CAMERA_DISTANCE = 7.4;
 
 /** 调试接口（QA 脚本用） */
 export interface GameApi {
@@ -221,6 +223,8 @@ export class Game implements HudHost {
     // 设计尺寸 1600 × 900：按较紧的那一边缩
     const scale = Math.max(0.5, Math.min(2, Math.min(w / 1600, h / 900)));
     this.ui.resize(w, h, scale);
+    // 视场角是竖着算的：窗口比 16:9 窄的时候把相机拉远，台子两头才不会钻到两边的面板底下
+    this.r.camera.distance = CAMERA_DISTANCE * Math.max(1, 16 / 9 / (w / Math.max(1, h)));
     this.dirty = true;
   }
 

@@ -361,6 +361,32 @@ function actionBar(h: HudHost, s: RaidState): UiNode {
   return row({ key: 'actions', id: 'hud-actions', layout: { inset: { left: 0, right: 0, bottom: 18 }, justify: 'center', align: 'end', gap: 10 } }, kids);
 }
 
+/** 按钮上面那一行话：现在这一步最该知道的一件事 */
+function coachLine(s: RaidState): UiNode {
+  const room = s.room!;
+  const escaping = s.phase === 'escape';
+  const unit = escaping ? '步' : '进度';
+  const left = room.spec.clock - room.turns;
+  const remaining = Math.max(0, room.spec.need - room.progress - s.turn.gain);
+  const p = nextBustChance(s);
+  let msg: string;
+  let color: Rgba = C.inkSoft;
+  if (s.row.length === 0) {
+    msg = left > 1 ? `还差 ${remaining} ${unit}，钟还剩 ${left} 回合。翻牌开始这一回合。` : left === 1 ? `还差 ${remaining} ${unit}，这是钟里的最后一回合：做不完就开始涨警戒。` : `已经超时：每多一回合警戒 +1。还差 ${remaining} ${unit}，尽快做完。`;
+    if (left <= 1) color = C.orange;
+  } else if (p <= 0) {
+    msg = `下一张不会爆，白翻。再有 ${remaining} ${unit}这间就做完了。`;
+    color = C.green;
+  } else if (p >= 0.6) {
+    msg = `太悬了（${pct(p)}）：收手记下 +${s.turn.gain}，或者先用手法。`;
+    color = C.red;
+  } else {
+    msg = `爆了这回合的 +${s.turn.gain} 就白干；不爆再有 ${remaining} ${unit}做完。翻，还是收？`;
+    color = p >= 0.3 ? C.orange : C.gold;
+  }
+  return row({ key: 'coach', id: 'hud-coach', layout: { inset: { left: 0, right: 0, bottom: 96 }, justify: 'center' } }, [box({ layout: { padding: [5, 16] }, look: { fill: [0.02, 0.03, 0.05, 0.78], radius: 9 } }, [T(msg, 15, color, 700, { wrap: false })])]);
+}
+
 function pendingModal(h: HudHost, s: RaidState): UiNode | null {
   const p = s.pending;
   if (p === null) return null;
@@ -663,6 +689,7 @@ export function buildHud(h: HudHost): UiNode {
       kids.push(turnPanel(h, s));
       kids.push(deckPanel(s));
       kids.push(actionBar(h, s));
+      if (s.pending === null) kids.push(coachLine(s));
       const modal = pendingModal(h, s);
       if (modal !== null) kids.push(modal);
     } else if (s.phase === 'route') kids.push(routeScreen(h, s));
