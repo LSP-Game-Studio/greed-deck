@@ -1,0 +1,683 @@
+// 界面：@dream/ui 搭、显卡画（整页没有 DOM 元素）。这里只把 Game 的状态变成一棵界面树；点了什么都交回 Game.act。
+//   据点    出战配置（班底 + 装备牌）、黑市、升级、规则说明
+//   行动中  上：房间 / 进度 / 巡逻钟、警戒、包里的东西；左：这一回合（噪音表、下一张爆牌率、手热）；
+//           右：牌库构成（算牌用）；下：翻牌 / 收手 / 手法
+//   选路、分赃、待定的选择（抛砖引玉、奔逃割肉）、结算：盖在台子上面的面板
+// 每帧在变的数（噪音条、进度条）是 Cell：改了只改实例行，不对账、不布局；别的在 Game 每做一步之后整棵重建。
+import { bar, box, col, row, spacer, text } from '@dream/ui';
+import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
+import {
+  CREW_DECK,
+  KIND_NAME,
+  META_LIMITS,
+  PRICES,
+  bagLoot,
+  bagValue,
+  canAbort,
+  canBank,
+  canDrop,
+  canExtract,
+  canFlip,
+  canInsure,
+  canUse,
+  capNow,
+  cardDef,
+  cardOf,
+  deckBustRate,
+  deckTotals,
+  describe,
+  describeLoot,
+  escapeSpec,
+  gadgetPrice,
+  gearSlotPrice,
+  insuredCount,
+  lootDef,
+  lootValue,
+  nextBustChance,
+  previewTake,
+  safeSlotPrice,
+  statsOf,
+  streakBonus,
+} from '@greed/kernel';
+import type { CardInst, GadgetId, Meta, RaidState, RoomSpec, Settlement } from '@greed/kernel';
+import { C, KIND_UI, LOOT_UI, font, money, pct, riskColor } from './theme';
+
+export type Screen = 'hideout' | 'raid' | 'debrief';
+
+export interface HudCells {
+  noise: Cell<number>;
+  noiseColor: Cell<Rgba>;
+  progress: Cell<number>;
+  /** 这一回合攒的进度（算上的话进度条到哪） */
+  progressTrail: Cell<number>;
+}
+
+/** 界面要看的东西、能做的事 */
+export interface HudHost {
+  screen: Screen;
+  meta: Meta;
+  raid: RaidState | null;
+  settlement: Settlement | null;
+  cells: HudCells;
+  toast: { text: string; color: Rgba } | null;
+  /** 动画没放完：按钮先不让点 */
+  locked: boolean;
+  act(name: string, arg?: number | string): void;
+}
+
+/** 爆牌率预览用的"典型翻几张" */
+export const PREVIEW_FLIPS = 5;
+
+const ROOM_TAG: Readonly<Record<RoomSpec['type'], { name: string; color: Rgba }>> = {
+  patrol: { name: '巡逻哨', color: C.cyan },
+  vault: { name: '金库', color: C.gold },
+  laser: { name: '激光', color: C.violet },
+  red: { name: '红房', color: C.red },
+  vent: { name: '通风管', color: C.green },
+  escape: { name: '奔逃', color: C.orange },
+};
+const DRAFT_NAME = { common: '普通货', good: '好货', great: '极品' } as const;
+const GADGET_NAME: Readonly<Record<GadgetId, { name: string; hint: string; key: string }>> = {
+  peek: { name: '窥视', hint: '亮出牌库顶的一张', key: '1' },
+  bury: { name: '压底', hint: '把牌库顶压到最底下', key: '2' },
+  muffle: { name: '消音', hint: '本回合噪音上限 +3', key: '3' },
+};
+
+// ───────────────────────── 小零件 ─────────────────────────
+
+function T(s: string, size: number, color: Rgba = C.ink, weight = 400, extra: { key?: string; id?: string; wrap?: boolean; align?: 'start' | 'center' | 'end'; maxLines?: number; layout?: Layout } = {}): UiNode {
+  return text(s, { font: font(size, weight), color, ...extra });
+}
+
+function panel(props: { id?: string; key?: string; layout?: Layout; look?: Look }, children: readonly UiNode[]): UiNode {
+  return col({ ...props, layout: { padding: 14, gap: 8, ...props.layout }, look: { fill: C.panel, radius: 14, border: { width: 1.5, color: C.edge }, shadow: { blur: 18, y: 6, color: [0, 0, 0, 0.45] }, ...props.look } }, children);
+}
+
+interface ButtonOpts {
+  kind?: 'primary' | 'danger' | 'plain' | 'ghost' | 'good';
+  disabled?: boolean;
+  w?: number | `${number}%`;
+  h?: number;
+  size?: number;
+  sub?: string;
+  key?: string;
+  grow?: number;
+  tip?: string;
+}
+
+function button(id: string, label: string, onTap: () => void, o: ButtonOpts = {}): UiNode {
+  const kind = o.kind ?? 'plain';
+  const fill = kind === 'primary' ? C.gold : kind === 'danger' ? C.redDark : kind === 'good' ? C.greenDark : kind === 'ghost' ? C.clear : C.button;
+  const hover = kind === 'primary' ? ([1, 0.72, 0.16, 1] as Rgba) : kind === 'danger' ? ([0.32, 0.03, 0.02, 1] as Rgba) : kind === 'good' ? ([0.02, 0.16, 0.06, 1] as Rgba) : C.buttonHover;
+  const ink = o.disabled === true ? C.disabledInk : kind === 'primary' ? C.goldInk : C.ink;
+  const edge = kind === 'primary' ? C.goldDark : kind === 'danger' ? C.red : kind === 'good' ? C.green : C.edgeBright;
+  const kids: UiNode[] = [T(label, o.size ?? 17, ink, 700, { wrap: false })];
+  if (o.sub !== undefined) kids.push(T(o.sub, 12, o.disabled === true ? C.disabledInk : kind === 'primary' ? C.goldInk : C.inkSoft, 400, { wrap: false }));
+  return col(
+    {
+      id,
+      key: o.key ?? id,
+      layout: { width: o.w ?? 'auto', height: o.h ?? 46, padding: [0, 18], align: 'center', justify: 'center', gap: 1, shrink: 0, ...(o.grow !== undefined ? { grow: o.grow } : {}) },
+      look: { fill, radius: 10, border: { width: 1.5, color: edge } },
+      states: { hover: { fill: hover }, press: { fill: C.buttonPress }, disabled: { fill: C.disabled, border: { width: 1.5, color: C.edge } } },
+      ...(o.disabled === true ? { disabled: true } : {}),
+      onTap,
+      ...(o.tip !== undefined ? { tooltip: () => tipBox([T(o.tip!, 14, C.ink)]) } : {}),
+    },
+    kids,
+  );
+}
+
+function tipBox(children: readonly UiNode[]): UiNode {
+  return col({ layout: { padding: 12, gap: 4, maxWidth: 300 }, look: { fill: C.panelSolid, radius: 10, border: { width: 1.5, color: C.edgeBright }, shadow: { blur: 14, y: 4, color: [0, 0, 0, 0.6] } } }, children);
+}
+
+function tag(label: string, color: Rgba, size = 12): UiNode {
+  return box({ layout: { padding: [2, 8], shrink: 0 }, look: { fill: [color[0], color[1], color[2], 0.2], radius: 6, border: { width: 1, color } } }, [T(label, size, color, 700, { wrap: false })]);
+}
+
+function pips(n: number, filled: number, on: Rgba, off: Rgba, size = 18): UiNode {
+  const kids: UiNode[] = [];
+  for (let i = 0; i < n; i++) kids.push(box({ key: `p${i}`, layout: { width: size, height: size }, look: { fill: i < filled ? on : off, radius: size / 2, border: { width: 1.5, color: i < filled ? on : C.edge } } }));
+  return row({ layout: { gap: 6, align: 'center' } }, kids);
+}
+
+function stat(label: string, value: string, color: Rgba = C.ink, size = 20): UiNode {
+  return col({ layout: { gap: 0 } }, [T(label, 12, C.inkSoft), T(value, size, color, 700, { wrap: false })]);
+}
+
+function hr(): UiNode {
+  return box({ layout: { height: 1 }, look: { fill: C.edge } });
+}
+
+/** 一张牌的说明（提示框里用） */
+function toolTip(id: string, up: boolean): UiNode {
+  const d = cardDef(id);
+  const st = statsOf(d, up);
+  const lines = describe(d, up);
+  return tipBox([
+    row({ layout: { gap: 8, align: 'center' } }, [T(d.name + (up ? '+' : ''), 17, up ? C.gold : C.ink, 700), tag(KIND_NAME[d.kind], KIND_UI[d.kind])]),
+    T(`噪音 ${st.noise} · 进度 ${st.progress}`, 14, C.inkSoft),
+    ...lines.map((l, i) => T(l, 14, C.ink, 400, { key: `l${i}` })),
+  ]);
+}
+
+function lootTip(c: { id: string; value: number }): UiNode {
+  const l = lootDef(c.id);
+  return tipBox([T(l.name, 17, LOOT_UI[c.id] ?? C.ink, 700), T(`噪音 ${l.noise} · 值 ${money(c.value)}`, 14, C.inkSoft), ...describeLoot(l).map((s, i) => T(s, 14, C.ink, 400, { key: `l${i}` }))]);
+}
+
+/** 界面上的一张工具牌（分赃的三选一、黑市、仓库） */
+function toolCard(id: string, up: boolean, o: { key: string; w?: number; footer?: readonly UiNode[]; onTap?: () => void; tapId?: string; dim?: boolean; picked?: boolean }): UiNode {
+  const d = cardDef(id);
+  const st = statsOf(d, up);
+  const color = KIND_UI[d.kind];
+  const lines = describe(d, up);
+  return col(
+    {
+      key: o.key,
+      ...(o.tapId !== undefined ? { id: o.tapId } : {}),
+      layout: { width: o.w ?? 196, padding: 0, gap: 0, shrink: 0 },
+      look: { fill: C.panelSolid, radius: 12, border: { width: o.picked === true ? 3 : 1.5, color: o.picked === true ? C.gold : color }, opacity: o.dim === true ? 0.45 : 1 },
+      ...(o.onTap !== undefined ? { onTap: o.onTap, states: { hover: { fill: C.panelLight, border: { width: 3, color: C.white } }, press: { fill: C.buttonPress } } } : {}),
+    },
+    [
+      box({ layout: { height: 6 }, look: { fill: color, radius: 3 } }),
+      col({ layout: { padding: [8, 12, 10, 12], gap: 6 } }, [
+        row({ layout: { gap: 6, align: 'center' } }, [T(d.name + (up ? '+' : ''), 18, up ? C.gold : C.ink, 700, { wrap: false }), spacer(), tag(KIND_NAME[d.kind], color)]),
+        row({ layout: { gap: 10 } }, [T(`噪音 ${st.noise}`, 14, st.noise >= 3 ? C.red : st.noise <= 0 ? C.green : C.orange, 700), T(`进度 ${st.progress}`, 14, C.ink, 700), ...(st.dist > 0 ? [T(`步 +${st.dist}`, 14, C.green, 700)] : [])]),
+        col({ layout: { gap: 2, minHeight: 58 } }, lines.length > 0 ? lines.map((l, i) => T(l, 13, C.inkSoft, 400, { key: `l${i}` })) : [T('朴实的工具', 13, C.inkDim)]),
+        ...(o.footer ?? []),
+      ]),
+    ],
+  );
+}
+
+/** 界面上的一件战利品 */
+function lootCard(id: string, value: number, o: { key: string; footer?: readonly UiNode[]; dim?: boolean; broken?: boolean }): UiNode {
+  const l = lootDef(id);
+  const color = LOOT_UI[id] ?? C.ink;
+  return col({ key: o.key, layout: { width: 232, padding: 0, gap: 0, shrink: 1 }, look: { fill: C.panelSolid, radius: 12, border: { width: 1.5, color }, opacity: o.dim === true ? 0.5 : 1 }, tooltip: () => lootTip({ id, value }) }, [
+    box({ layout: { height: 6 }, look: { fill: color, radius: 3 } }),
+    col({ layout: { padding: [8, 12, 10, 12], gap: 6 } }, [
+      row({ layout: { gap: 6, align: 'center' } }, [T(l.name, 18, color, 700, { wrap: false }), spacer(), T(money(value), 18, C.gold, 700, { wrap: false })]),
+      row({ layout: { gap: 10, align: 'center' } }, [T(`噪音 ${l.noise}`, 14, C.red, 700), ...(l.fragile ? [tag(o.broken === true ? '碎了' : '易碎', C.cyan)] : [])]),
+      ...(o.footer ?? []),
+    ]),
+  ]);
+}
+
+function cardName(c: CardInst): string {
+  return c.loot ? lootDef(c.id).name : cardDef(c.id).name + (c.up ? '+' : '');
+}
+
+function cardColor(c: CardInst): Rgba {
+  return c.loot ? (LOOT_UI[c.id] ?? C.red) : KIND_UI[cardDef(c.id).kind];
+}
+
+// ───────────────────────── 行动中 ─────────────────────────
+
+function topBar(h: HudHost, s: RaidState): UiNode {
+  const room = s.room;
+  const kids: UiNode[] = [];
+  if (room !== null) {
+    const spec = room.spec;
+    const tg = ROOM_TAG[spec.type];
+    const left = spec.clock - room.turns;
+    const escaping = spec.type === 'escape';
+    kids.push(
+      panel({ key: 'room', id: 'hud-room', layout: { width: 440, gap: 6 } }, [
+        row({ layout: { gap: 8, align: 'center' } }, [T(spec.name, 22, C.ink, 700, { wrap: false }), tag(tg.name, tg.color), spacer(), T(`第 ${Math.min(s.tier + 1, s.tuning.tiers)} / ${s.tuning.tiers} 层`, 13, C.inkSoft)]),
+        row({ layout: { gap: 10, align: 'center' } }, [
+          T(escaping ? '步数' : '进度', 14, C.inkSoft),
+          bar(h.cells.progress, { trail: h.cells.progressTrail, fill: escaping ? C.orange : C.gold, back: C.buttonPress, radius: 7, layout: { grow: 1, height: 14 } }),
+          T(`${room.progress}${s.turn.gain > 0 ? ` +${s.turn.gain}` : ''} / ${spec.need}`, 17, C.ink, 700, { id: 'hud-progress', wrap: false }),
+        ]),
+        row({ layout: { gap: 10, align: 'center' } }, [
+          T('巡逻钟', 14, C.inkSoft),
+          pips(spec.clock, Math.max(0, left), C.cyan, C.buttonPress, 14),
+          left > 0 ? T(`还剩 ${left} 回合（含这回合）`, 14, left === 1 ? C.orange : C.inkSoft, left === 1 ? 700 : 400, { id: 'hud-clock' }) : T('超时！每回合警戒 +1', 14, C.red, 700, { id: 'hud-clock' }),
+        ]),
+      ]),
+    );
+  } else kids.push(box({ key: 'room', layout: { width: 440 } }));
+  const leftHeat = s.tuning.maxHeat - s.heat;
+  kids.push(
+    panel({ key: 'heat', id: 'hud-heat', layout: { gap: 6, align: 'center', padding: [10, 22] }, look: { border: { width: 1.5, color: s.heat >= 3 ? C.red : C.edge } } }, [
+      T('警 戒', 14, s.heat >= 3 ? C.red : C.inkSoft, 700),
+      pips(s.tuning.maxHeat, s.heat, C.red, C.redDeep, 22),
+      T(leftHeat <= 1 ? '再一格就被抓！' : `再 ${leftHeat} 格被抓`, 13, leftHeat <= 2 ? C.red : C.inkSoft, leftHeat <= 2 ? 700 : 400),
+    ]),
+  );
+  const bag = bagLoot(s);
+  kids.push(
+    panel({ key: 'bag', id: 'hud-bag', layout: { width: 440, gap: 6 } }, [
+      row({ layout: { gap: 18, align: 'end' } }, [
+        stat('包里的赃物', `${money(bagValue(s))}`, C.gold, 22),
+        stat('件数', `${bag.length}`, C.ink),
+        stat('顺手现金', money(s.pocket), C.green),
+        spacer(),
+        stat('保险箱', `${insuredCount(s)} / ${s.safeSlots}`, C.cyan),
+      ]),
+      T('被抓：没上保险的赃物、新牌、带来的装备牌全部没收', 12, C.inkDim),
+    ]),
+  );
+  return row({ key: 'top', layout: { inset: { left: 16, right: 16, top: 14 }, justify: 'between', align: 'start' } }, kids);
+}
+
+function turnPanel(h: HudHost, s: RaidState): UiNode {
+  const cap = capNow(s);
+  const t = s.turn;
+  const p = nextBustChance(s);
+  const nextPos = s.row.length + 1;
+  const hot = streakBonus(nextPos, s.tuning);
+  const escaping = s.phase === 'escape';
+  const unit = escaping ? '步' : '进度';
+  const topKnown = s.revealed > 0 && s.draw.length > 0 ? cardOf(s, s.draw[s.draw.length - 1]!) : null;
+  const rowLines: UiNode[] = s.row.map((uid, i) => {
+    const c = cardOf(s, uid);
+    const n = t.rowNoise[i] ?? 0;
+    const g = t.rowGain[i] ?? 0;
+    return row({ key: `r${uid}`, layout: { gap: 6, align: 'center' }, ...(c.loot ? {} : { tooltip: () => toolTip(c.id, c.up) }) }, [
+      box({ layout: { width: 8, height: 8, shrink: 0 }, look: { fill: cardColor(c), radius: 4 } }),
+      T(`${i + 1}. ${cardName(c)}`, 13, c.loot ? cardColor(c) : C.ink, c.loot ? 700 : 400, { wrap: false, layout: { grow: 1, shrink: 1 } }),
+      T(n > 0 ? `噪+${n}` : n < 0 ? `噪${n}` : '', 12, n > 0 ? C.orange : C.green, 700, { wrap: false }),
+      T(g > 0 ? `+${g}` : '', 12, C.gold, 700, { wrap: false }),
+    ]);
+  });
+  return panel({ key: 'turn', id: 'hud-turn', layout: { inset: { left: 16, top: 138 }, width: 300, gap: 8 } }, [
+    row({ layout: { align: 'end', gap: 8 } }, [T('本回合噪音', 14, C.inkSoft), spacer(), T(`${t.noise}`, 34, riskColor(t.noise / Math.max(1, cap)), 700, { id: 'hud-noise', wrap: false }), T(`/ ${cap}`, 18, C.inkSoft, 700, { wrap: false })]),
+    bar(h.cells.noise, { fill: h.cells.noiseColor, back: C.buttonPress, radius: 8, layout: { height: 16 } }),
+    row({ layout: { align: 'center', gap: 8 } }, [T(`这回合攒的${unit}`, 14, C.inkSoft), spacer(), T(`+${t.gain}`, 24, C.gold, 700, { id: 'hud-gain', wrap: false })]),
+    hr(),
+    row({ layout: { align: 'center', gap: 8 } }, [
+      col({ layout: { gap: 0 } }, [T('下一张爆牌率', 14, C.inkSoft), T(topKnown !== null ? `牌库顶亮着：${cardName(topKnown)}` : `牌库还剩 ${s.draw.length > 0 ? s.draw.length : s.discard.length} 张`, 12, topKnown !== null ? C.cyan : C.inkDim)]),
+      spacer(),
+      T(pct(p), 38, riskColor(p), 700, { id: 'hud-bust', wrap: false }),
+    ]),
+    T(hot > 0 ? `手热：下一张（第 ${nextPos} 张）工具牌 ${unit} +${hot}` : `手热：第 4 张起每张工具牌 ${unit} +1，第 6 张起 +2`, 12, hot > 0 ? C.orange : C.inkDim, hot > 0 ? 700 : 400),
+    ...(t.capBonus > 0 ? [T(`上限已抬高 +${t.capBonus}`, 12, C.cyan, 700)] : []),
+    ...(t.silenceNextLoot ? [T('走私夹层：下一张赃物不出声', 12, C.gold, 700)] : []),
+    ...(t.bustShield ? [T('烟雾弹：这回合爆了也不丢进度', 12, C.green, 700)] : []),
+    ...(rowLines.length > 0 ? [hr(), ...rowLines] : []),
+  ]);
+}
+
+function deckPanel(s: RaidState): UiNode {
+  const fromDiscard = s.draw.length === 0;
+  const pile = fromDiscard ? s.discard : s.draw;
+  const groups = new Map<string, { c: CardInst; n: number }>();
+  for (const uid of pile) {
+    const c = cardOf(s, uid);
+    const key = `${c.loot ? 'L' : 'T'}${c.id}${c.up ? '+' : ''}`;
+    const g = groups.get(key);
+    if (g === undefined) groups.set(key, { c, n: 1 });
+    else g.n++;
+  }
+  const noiseOf = (c: CardInst): number => (c.loot ? lootDef(c.id).noise : statsOf(cardDef(c.id), c.up).noise);
+  const list = [...groups.values()].sort((a, b) => noiseOf(b.c) - noiseOf(a.c) || (a.c.loot ? -1 : 1) - (b.c.loot ? -1 : 1));
+  const cap = capNow(s);
+  const lines: UiNode[] = list.slice(0, 14).map(({ c, n }) => {
+    const noise = noiseOf(c);
+    const busts = Math.max(0, s.turn.noise + noise) > cap;
+    return row({ key: `${c.loot ? 'L' : 'T'}${c.id}${c.up ? '+' : ''}`, layout: { gap: 6, align: 'center' }, ...(c.loot ? {} : { tooltip: () => toolTip(c.id, c.up) }) }, [
+      box({ layout: { width: 8, height: 8, shrink: 0 }, look: { fill: cardColor(c), radius: 4 } }),
+      T(cardName(c), 14, busts ? C.red : c.loot ? cardColor(c) : C.ink, c.loot || busts ? 700 : 400, { wrap: false, layout: { grow: 1, shrink: 1 } }),
+      T(`噪${noise}`, 12, noise >= 3 ? C.red : noise <= 0 ? C.green : C.orange, 700, { wrap: false }),
+      T(`×${n}`, 14, C.ink, 700, { wrap: false, layout: { width: 26 } }),
+    ]);
+  });
+  if (list.length > 14) lines.push(T(`……还有 ${list.length - 14} 种`, 12, C.inkDim, 400, { key: 'more' }));
+  const t = deckTotals(s);
+  return panel({ key: 'deck', id: 'hud-deck', layout: { inset: { right: 16, top: 138 }, width: 300, gap: 5 } }, [
+    row({ layout: { align: 'center', gap: 8 } }, [T(fromDiscard ? '牌库空了：翻牌会把弃牌洗回来' : '牌库里还有', 14, C.inkSoft), spacer(), T(`${pile.length} 张`, 18, C.ink, 700, { wrap: false })]),
+    T('红字 = 现在翻到就爆', 12, C.inkDim),
+    hr(),
+    ...lines,
+    hr(),
+    T(`整副牌 ${t.count} 张（赃物 ${t.loot}）· 噪音合计 ${t.noise}`, 12, C.inkSoft),
+    T(`洗匀后连翻 ${PREVIEW_FLIPS} 张的爆牌率 ${pct(deckBustRate(s, PREVIEW_FLIPS))}`, 12, C.inkSoft),
+  ]);
+}
+
+function actionBar(h: HudHost, s: RaidState): UiNode {
+  const lock = h.locked;
+  const escaping = s.phase === 'escape';
+  const kids: UiNode[] = [];
+  for (const id of ['peek', 'bury', 'muffle'] as const) {
+    const g = GADGET_NAME[id];
+    kids.push(button(`btn-${id}`, `${g.name} ×${s.gadgets[id]}`, () => h.act('gadget', id), { disabled: lock || !canUse(s, id), sub: `[${g.key}] ${g.hint}`, h: 54, w: 168, size: 16 }));
+  }
+  kids.push(box({ key: 'gap', layout: { width: 10 } }));
+  const p = nextBustChance(s);
+  kids.push(button('btn-flip', '翻 牌', () => h.act('flip'), { kind: 'primary', disabled: lock || !canFlip(s), sub: `[空格] 爆牌率 ${pct(p)}`, h: 64, w: 210, size: 24 }));
+  kids.push(button('btn-bank', '收 手', () => h.act('bank'), { kind: 'good', disabled: lock || !canBank(s) || s.row.length === 0, sub: `[回车] 记下 +${s.turn.gain}`, h: 64, w: 190, size: 22 }));
+  if (escaping) {
+    const last = s.row.length > 0 ? cardOf(s, s.row[s.row.length - 1]!) : null;
+    const can = canDrop(s) && s.pending === null;
+    kids.push(button('btn-drop', can && last !== null ? `丢掉${lootDef(last.id).name}` : '割 肉', () => h.act('drop'), { kind: 'danger', disabled: lock || !can, sub: can && last !== null ? `[D] 抹掉噪音，损失 ${money(lootValue(last))}` : '[D] 刚翻出赃物时可丢', h: 54, w: 210, size: 16 }));
+  } else {
+    kids.push(button('btn-abort', '放弃这间', () => h.act('abort'), { kind: 'ghost', disabled: lock || !canAbort(s) || s.cleared < 1, sub: '直接奔逃', h: 54, w: 130, size: 15, tip: '两回合之间可以扔下这间房直接跑：这间的东西就没了' }));
+  }
+  return row({ key: 'actions', id: 'hud-actions', layout: { inset: { left: 0, right: 0, bottom: 18 }, justify: 'center', align: 'end', gap: 10 } }, kids);
+}
+
+function pendingModal(h: HudHost, s: RaidState): UiNode | null {
+  const p = s.pending;
+  if (p === null) return null;
+  const kids: UiNode[] = [];
+  if (p.t === 'bustDrop') {
+    const c = cardOf(s, p.uid);
+    kids.push(T('要爆了！', 28, C.red, 700, { align: 'center' }));
+    kids.push(T(`翻出【${lootDef(c.id).name}】，噪音 ${s.turn.noise} 超过上限 ${capNow(s)}。`, 16, C.ink, 400, { align: 'center' }));
+    kids.push(T(`丢掉它：噪音抹掉，接着跑。认栽：这回合的 ${s.turn.gain} 步白跑。`, 14, C.inkSoft, 400, { align: 'center' }));
+    kids.push(
+      row({ layout: { gap: 14, justify: 'center' } }, [
+        button('btn-pending-drop', `割肉：丢掉它（-${money(lootValue(c))}）`, () => h.act('pending', p.uid), { kind: 'danger', h: 54 }),
+        button('btn-pending-keep', '认栽：这回合白跑', () => h.act('pending', -1), { h: 54 }),
+      ]),
+    );
+  } else {
+    kids.push(T('抛砖引玉', 26, C.gold, 700, { align: 'center' }));
+    kids.push(T(`销毁一件这回合翻出的赃物：抹掉它的噪音，${s.phase === 'escape' ? '步数' : '进度'} +${p.bonus}。`, 15, C.ink, 400, { align: 'center' }));
+    kids.push(
+      row(
+        { layout: { gap: 12, justify: 'center' } },
+        p.options.map((uid, i) => {
+          const c = cardOf(s, uid);
+          return button(`btn-pending-${i}`, `销毁${lootDef(c.id).name}（-${money(lootValue(c))}）`, () => h.act('pending', uid), { kind: 'danger', h: 52, key: `o${uid}` });
+        }),
+      ),
+    );
+    kids.push(row({ layout: { justify: 'center' } }, [button('btn-pending-keep', '不销毁', () => h.act('pending', -1), { h: 46 })]));
+  }
+  return box({ key: 'pending', id: 'modal-pending', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center' }, look: { fill: C.shade } }, [panel({ layout: { padding: 26, gap: 14, width: 640 }, look: { border: { width: 2, color: p.t === 'bustDrop' ? C.red : C.gold } } }, kids)]);
+}
+
+// ───────────────────────── 选路 ─────────────────────────
+
+function lootChips(ids: readonly string[]): UiNode {
+  return row(
+    { layout: { gap: 6 } },
+    ids.map((id, i) => {
+      const l = lootDef(id);
+      return box({ key: `${id}${i}`, layout: { padding: [3, 8] }, look: { fill: C.buttonPress, radius: 6, border: { width: 1, color: LOOT_UI[id] ?? C.ink } }, tooltip: () => lootTip({ id, value: l.value }) }, [T(`${l.name} ${money(l.value)}`, 12, LOOT_UI[id] ?? C.ink, 700, { wrap: false })]);
+    }),
+  );
+}
+
+function routeCard(h: HudHost, s: RaidState, spec: RoomSpec, i: number): UiNode {
+  const tg = ROOM_TAG[spec.type];
+  const body: UiNode[] = [];
+  if (spec.rest) {
+    body.push(T('不用干活。喘口气：警戒 −1。', 15, C.green, 700));
+    body.push(T('里面没有赃物，只有一次选牌。', 14, C.inkSoft));
+  } else {
+    body.push(
+      row({ layout: { gap: 14 } }, [stat('要做的进度', `${spec.need}`, C.gold), stat('巡逻钟', `${spec.clock} 回合`, C.cyan), stat('噪音上限', `${spec.cap}`, spec.cap < s.tuning.cap ? C.red : C.ink)]),
+    );
+    if (spec.enterHeat > 0) body.push(T(`进门就响：警戒 +${spec.enterHeat}`, 14, C.red, 700));
+    body.push(T('做完能拿：', 13, C.inkSoft));
+    body.push(lootChips(spec.loot));
+  }
+  body.push(T(`三选一：${DRAFT_NAME[spec.draft]}`, 13, C.inkSoft));
+  body.push(spacer());
+  body.push(button(`btn-route-${i}`, spec.rest ? '钻进去' : '进 去', () => h.act('route', i), { kind: spec.rest ? 'good' : 'primary', disabled: h.locked, w: '100%', h: 48 }));
+  return col({ key: `route${i}`, layout: { width: 300, height: 318, padding: 0, gap: 0 }, look: { fill: C.panelSolid, radius: 14, border: { width: 2, color: tg.color }, shadow: { blur: 18, y: 6, color: [0, 0, 0, 0.5] } } }, [
+    box({ layout: { height: 8 }, look: { fill: tg.color, radius: 4 } }),
+    col({ layout: { padding: [10, 16, 14, 16], gap: 8, grow: 1 } }, [row({ layout: { gap: 8, align: 'center' } }, [T(spec.name, 21, C.ink, 700, { wrap: false }), spacer(), tag(tg.name, tg.color, 13)]), ...body]),
+  ]);
+}
+
+/** 包里的东西 + 保险箱（选路和分赃时都能改） */
+function safePanel(h: HudHost, s: RaidState, width: number): UiNode {
+  const items = s.cards.filter((c) => !c.gone && c.origin !== 'crew');
+  const used = insuredCount(s);
+  const chips: UiNode[] = items.map((c) => {
+    const can = canInsure(s, c.uid);
+    const color = cardColor(c);
+    const what = c.loot ? money(lootValue(c)) : c.origin === 'gear' ? '装备牌' : '新牌';
+    return row(
+      {
+        key: `c${c.uid}`,
+        id: `insure-${c.uid}`,
+        layout: { gap: 6, align: 'center', padding: [5, 9] },
+        look: { fill: c.insured ? [0.02, 0.12, 0.16, 1] : C.buttonPress, radius: 8, border: { width: c.insured ? 2 : 1, color: c.insured ? C.cyan : C.edge }, opacity: can ? 1 : 0.55 },
+        states: { hover: { fill: C.buttonHover } },
+        ...(can && !h.locked ? { onTap: () => h.act('insure', c.uid) } : {}),
+      },
+      [box({ layout: { width: 8, height: 8, shrink: 0 }, look: { fill: color, radius: 4 } }), T(cardName(c), 13, c.loot ? color : C.ink, 700, { wrap: false }), T(what, 12, C.inkSoft, 400, { wrap: false }), spacer(), T(c.insured ? '已锁' : '', 12, C.cyan, 700, { wrap: false })],
+    );
+  });
+  return panel({ key: 'safe', id: 'panel-safe', layout: { width, gap: 6 } }, [
+    row({ layout: { align: 'center', gap: 8 } }, [T('保险箱', 16, C.cyan, 700), T(`${used} / ${s.safeSlots} 格`, 14, C.inkSoft), spacer(), T('点一下锁进去：被抓也带得走', 12, C.inkDim)]),
+    ...(chips.length > 0 ? chips : [T('包里还没有东西。班底的牌丢不了，不用锁。', 13, C.inkDim)]),
+  ]);
+}
+
+function deckSummary(s: RaidState, extra: readonly string[] = []): UiNode {
+  const t = deckTotals(s);
+  const rate = deckBustRate(s, PREVIEW_FLIPS, extra);
+  return row({ key: 'decksum', id: 'deck-summary', layout: { gap: 22, align: 'end' } }, [
+    stat('整副牌', `${t.count} 张`),
+    stat('其中赃物', `${t.loot} 件`, t.loot > 0 ? C.red : C.ink),
+    stat('牌面进度合计', `${t.progress}`, C.gold),
+    stat('噪音合计', `${t.noise}`, C.orange),
+    stat(`连翻 ${PREVIEW_FLIPS} 张的爆牌率`, pct(rate), riskColor(rate), 24),
+  ]);
+}
+
+function routeScreen(h: HudHost, s: RaidState): UiNode {
+  const can = canExtract(s);
+  const last = s.routes.length === 0;
+  const esc = escapeSpec(s.cleared, s.tuning);
+  const bag = bagLoot(s);
+  const noise = bag.reduce((a, c) => a + lootDef(c.id).noise, 0);
+  const extract = panel({ key: 'extract', layout: { width: 300, height: 318, gap: 8 }, look: { border: { width: 2, color: C.orange } } }, [
+    row({ layout: { gap: 8, align: 'center' } }, [T('呼叫撤离', 21, C.orange, 700), spacer(), tag('奔逃', C.orange, 13)]),
+    row({ layout: { gap: 14 } }, [stat('要跑的步数', `${esc.need}`, C.orange), stat('限时', `${esc.clock} 回合`, C.cyan)]),
+    T('每张工具牌 1 步；赃物只出声、不走路。刚翻出的赃物可以当场丢掉。', 13, C.inkSoft),
+    T(`现在背着 ${bag.length} 件赃物，噪音合计 ${noise}。`, 14, bag.length > 0 ? C.ink : C.inkDim, 700),
+    T(can ? `带出去值 ${money(bagValue(s) + s.pocket)}` : '至少做完一间房才能撤', 14, can ? C.gold : C.inkDim, 700),
+    spacer(),
+    button('btn-extract', '撤！', () => h.act('extract'), { kind: 'danger', disabled: h.locked || !can, w: '100%', h: 48 }),
+  ]);
+  return col({ key: 'route', id: 'screen-route', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center', gap: 16 }, look: { fill: C.shade } }, [
+    T(last ? '已经到底了：只能撤' : s.cleared === 0 ? '第 1 层：从哪进？' : `第 ${s.tier + 1} 层：接着往里走，还是见好就收？`, 30, C.ink, 700),
+    row({ layout: { gap: 16, align: 'start' } }, [...s.routes.map((r, i) => routeCard(h, s, r, i)), extract]),
+    panel({ layout: { padding: [12, 20] } }, [deckSummary(s)]),
+    ...(s.cleared > 0 ? [safePanel(h, s, 620)] : []),
+  ]);
+}
+
+// ───────────────────────── 分赃 ─────────────────────────
+
+function lootScreen(h: HudHost, s: RaidState): UiNode {
+  const o = s.offer!;
+  const lootKids: UiNode[] = o.items.map((it, i) => {
+    const l = lootDef(it.id);
+    const footer: UiNode[] = [];
+    if (it.state === 'pending') {
+      const pv = previewTake(s, it.id, PREVIEW_FLIPS);
+      footer.push(
+        row({ layout: { gap: 6, align: 'center' } }, [T(`连翻 ${PREVIEW_FLIPS} 张爆牌率`, 12, C.inkSoft), spacer(), T(pct(pv.before), 14, riskColor(pv.before), 700), T('→', 14, C.inkSoft), T(pct(pv.after), 16, riskColor(pv.after), 700, { id: `loot-after-${i}` })]),
+      );
+      footer.push(
+        row({ layout: { gap: 8 } }, [
+          button(`btn-take-${i}`, '拿 走', () => h.act('take', i), { kind: 'primary', disabled: h.locked, h: 40, grow: 1, size: 16 }),
+          button(`btn-skip-${i}`, '不要', () => h.act('skip', i), { disabled: h.locked, h: 40, size: 15 }),
+        ]),
+      );
+    } else footer.push(T(it.state === 'taken' ? '已装包：洗进牌库了' : '留下了', 14, it.state === 'taken' ? C.gold : C.inkDim, 700));
+    return lootCard(it.id, l.value, { key: `loot${i}`, footer, dim: it.state === 'skipped' });
+  });
+  const draftKids: UiNode[] = o.draft.map((id, i) => toolCard(id, false, { key: `draft${i}`, w: 300, tapId: `btn-draft-${i}`, ...(o.drafted || h.locked ? { dim: o.drafted } : { onTap: () => h.act('draft', i) }) }));
+  const pendingLeft = o.items.filter((it) => it.state === 'pending').length;
+  const W = 1010;
+  return col({ key: 'loot', id: 'screen-loot', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center', gap: 12 }, look: { fill: C.shade } }, [
+    T(o.items.length > 0 ? `得手：${o.from}` : `${o.from}：喘口气`, 30, C.gold, 700),
+    ...(o.items.length > 0
+      ? [
+          panel({ layout: { gap: 10, padding: 16, width: W } }, [
+            row({ layout: { gap: 10, align: 'center' } }, [T('赃物', 18, C.ink, 700), T('拿了就洗进牌库：翻到它只出声、不干活', 13, C.inkSoft)]),
+            row({ layout: { gap: 12, justify: 'center' } }, lootKids),
+          ]),
+        ]
+      : []),
+    panel({ layout: { gap: 10, padding: 16, width: W } }, [
+      row({ layout: { gap: 10, align: 'center' } }, [T('三选一', 18, C.ink, 700), T(o.drafted ? '选好了' : '点一张带走（也可以都不要）。撤出去就归你', 13, o.drafted ? C.gold : C.inkSoft)]),
+      row({ layout: { gap: 12, justify: 'center' } }, draftKids),
+    ]),
+    row({ layout: { gap: 14, align: 'end', width: W } }, [
+      safePanel(h, s, 380),
+      panel({ layout: { gap: 10, padding: [12, 20], grow: 1 } }, [
+        deckSummary(s),
+        row({ layout: { justify: 'end' } }, [button('btn-proceed', pendingLeft > 0 ? `剩下 ${pendingLeft} 件不要了，走` : '走，看下一步', () => h.act('proceed'), { kind: 'primary', disabled: h.locked, h: 48, w: 300 })]),
+      ]),
+    ]),
+  ]);
+}
+
+// ───────────────────────── 结算 ─────────────────────────
+
+function debriefScreen(h: HudHost): UiNode {
+  const st = h.settlement!;
+  const out = st.outcome === 'extracted';
+  const lines: UiNode[] = st.loot.map((l, i) =>
+    row({ key: `l${i}`, layout: { gap: 10, align: 'center' } }, [
+      T(l.name + (l.broken ? '（碎）' : ''), 15, l.kept ? C.ink : C.inkDim, 400, { wrap: false, layout: { grow: 1 } }),
+      ...(l.insured ? [tag('保险箱', C.cyan)] : []),
+      T(l.kept ? `+${money(l.value)}` : `没收 ${money(l.value)}`, 15, l.kept ? C.gold : C.red, 700, { wrap: false }),
+    ]),
+  );
+  const names = (ids: readonly string[]): string => ids.map((id) => cardDef(id).name).join('、');
+  return col({ key: 'debrief', id: 'screen-debrief', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center' }, look: { fill: C.shade } }, [
+    panel({ layout: { width: 620, padding: 26, gap: 10 }, look: { border: { width: 2, color: out ? C.gold : C.red } } }, [
+      T(out ? '撤出来了！' : '被抓了', 38, out ? C.gold : C.red, 700, { align: 'center' }),
+      T(out ? `做完 ${st.cleared} 间房，全身而退。` : `做到第 ${st.cleared} 间，警报拉满。没上保险的全部没收。`, 15, C.inkSoft, 400, { align: 'center' }),
+      hr(),
+      ...(lines.length > 0 ? lines : [T('这一趟没带出赃物。', 14, C.inkDim)]),
+      ...(st.pocket > 0 ? [row({ layout: { gap: 10 } }, [T('顺手摸的现金', 15, C.ink, 400, { layout: { grow: 1 } }), T(`+${money(st.pocket)}`, 15, C.green, 700)])] : []),
+      ...(st.depthBonus > 0 ? [row({ layout: { gap: 10 } }, [T('深入奖金', 15, C.ink, 400, { layout: { grow: 1 } }), T(`+${money(st.depthBonus)}`, 15, C.green, 700)])] : []),
+      hr(),
+      row({ layout: { gap: 10, align: 'center' } }, [T('到手', 18, C.ink, 700, { layout: { grow: 1 } }), T(money(st.cash), 30, C.gold, 700, { id: 'debrief-cash' })]),
+      ...(st.cardsKept.length > 0 ? [T(`新牌入库：${names(st.cardsKept)}`, 14, C.green, 700)] : []),
+      ...(st.cardsLost.length > 0 ? [T(`没带出来的新牌：${names(st.cardsLost)}`, 14, C.inkDim)] : []),
+      ...(st.gearLost.length > 0 ? [T(`装备牌被没收：${names(st.gearLost)}`, 14, C.red, 700)] : []),
+      row({ layout: { justify: 'center', padding: [8, 0, 0, 0] } }, [button('btn-home', '回据点', () => h.act('home'), { kind: 'primary', w: 240, h: 50 })]),
+    ]),
+  ]);
+}
+
+// ───────────────────────── 据点 ─────────────────────────
+
+const RULES: readonly string[] = [
+  '每回合从牌库顶一张一张翻。每张牌加噪音、加进度。',
+  '随时可以【收手】记下这回合的进度；噪音超过上限 = 爆牌，这回合白干。',
+  '每间房有巡逻钟：钟走完还没做完，每回合警戒 +1。警戒 5 格 = 被抓。',
+  '赃物拿了就洗进牌库：翻到它只出声、不干活。越贪，牌越吵。',
+  '第 4 张起手热 +1、第 6 张起 +2：翻得越深越赚，也越容易爆。',
+  '撤离要奔逃：赃物越多越难跑，可以当场割肉。',
+  '被抓：没上保险的赃物、新牌、带来的装备牌全部没收。',
+];
+
+function hideoutScreen(h: HudHost): UiNode {
+  const m = h.meta;
+  const crew = new Map<string, number>();
+  for (const id of CREW_DECK) crew.set(id, (crew.get(id) ?? 0) + 1);
+  const crewChips: UiNode[] = [...crew.entries()].map(([id, n]) => {
+    const d = cardDef(id);
+    return row({ key: id, layout: { gap: 6, align: 'center', padding: [4, 9] }, look: { fill: C.buttonPress, radius: 8, border: { width: 1, color: KIND_UI[d.kind] } }, tooltip: () => toolTip(id, false) }, [T(`${d.name} ×${n}`, 13, C.ink, 700, { wrap: false })]);
+  });
+  const stashKids: UiNode[] = m.stash.map((c) => {
+    const on = m.loadout.includes(c.uid);
+    const full = m.loadout.length >= m.gearSlots;
+    return toolCard(c.id, c.up, {
+      key: `s${c.uid}`,
+      w: 208,
+      picked: on,
+      footer: [
+        row({ layout: { gap: 6 } }, [
+          button(`btn-loadout-${c.uid}`, on ? '卸下' : '带上', () => h.act('loadout', c.uid), { kind: on ? 'plain' : 'good', disabled: !on && full, h: 34, size: 14, grow: 1 }),
+          button(`btn-upgrade-${c.uid}`, c.up ? '已强化' : `强化 ${money(PRICES.upgrade)}`, () => h.act('upgrade', c.uid), { disabled: c.up || m.cash < PRICES.upgrade, h: 34, size: 13 }),
+        ]),
+      ],
+    });
+  });
+  const marketKids: UiNode[] = m.market.map((it, i) =>
+    toolCard(it.id, false, { key: `m${i}`, w: 208, dim: it.sold, footer: [button(`btn-buy-${i}`, it.sold ? '卖掉了' : `买 ${money(it.price)}`, () => h.act('buy', i), { kind: 'primary', disabled: it.sold || m.cash < it.price, h: 34, size: 14, w: '100%' })] }),
+  );
+  const safe = safeSlotPrice(m);
+  const gear = gearSlotPrice(m);
+  const upgrade = (id: string, label: string, sub: string, price: number | null, act: () => void): UiNode =>
+    row({ key: id, layout: { gap: 10, align: 'center' } }, [
+      col({ layout: { gap: 0, grow: 1 } }, [T(label, 15, C.ink, 700), T(sub, 12, C.inkSoft)]),
+      button(`btn-${id}`, price === null ? '到顶了' : money(price), act, { disabled: price === null || m.cash < price, h: 36, size: 14, w: 104 }),
+    ]);
+  return row({ key: 'hideout', id: 'screen-hideout', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, padding: 22, gap: 18 }, look: { fill: [0.012, 0.016, 0.024, 0.9] } }, [
+    col({ layout: { width: 380, gap: 14, shrink: 0 } }, [
+      col({ layout: { gap: 2 } }, [T('金砖卡手', 46, C.gold, 700), T('GREED DECK · 翻牌搏命的摸金卡牌', 14, C.inkSoft)]),
+      panel({ layout: { gap: 10 } }, [
+        row({ layout: { gap: 22, align: 'end' } }, [stat('现金', money(m.cash), C.gold, 30), stat('已出动', `${m.stats.raids} 趟`), stat('撤出 / 被抓', `${m.stats.extracted} / ${m.stats.caught}`)]),
+        row({ layout: { gap: 22 } }, [stat('单趟最高', money(m.stats.bestHaul), C.ink, 16), stat('累计到手', money(m.stats.totalCash), C.ink, 16)]),
+      ]),
+      panel({ layout: { gap: 6, grow: 1 } }, [T('规矩', 17, C.ink, 700), ...RULES.map((r, i) => row({ key: `r${i}`, layout: { gap: 8, align: 'start' } }, [T(`${i + 1}`, 13, C.gold, 700, { layout: { width: 14, shrink: 0 } }), T(r, 13, C.inkSoft, 400, { layout: { width: 318 } })]))]),
+      button('btn-start', `出发：第 ${m.raidNum} 趟`, () => h.act('start'), { kind: 'primary', h: 66, size: 26, sub: '[回车]' }),
+    ]),
+    col({ layout: { grow: 1, gap: 14 } }, [
+      panel({ layout: { gap: 8 } }, [
+        row({ layout: { gap: 10, align: 'center' } }, [T('班底', 17, C.ink, 700), T('每一趟都带的 10 张，丢不了', 13, C.inkSoft)]),
+        row({ layout: { gap: 8 } }, crewChips),
+      ]),
+      panel({ layout: { gap: 8 } }, [
+        row({ layout: { gap: 10, align: 'center' } }, [T('装备牌', 17, C.ink, 700), T(`出战 ${m.loadout.length} / ${m.gearSlots} 张 · 带进去的被抓就没收`, 13, C.inkSoft), spacer(), T(`仓库 ${m.stash.length} 张`, 13, C.inkDim)]),
+        stashKids.length > 0 ? row({ layout: { gap: 10 } }, stashKids.slice(0, 5)) : T('仓库是空的。去黑市买，或者带新牌撤出来。', 14, C.inkDim),
+        ...(stashKids.length > 5 ? [row({ layout: { gap: 10 } }, stashKids.slice(5, 10))] : []),
+      ]),
+      panel({ layout: { gap: 8 } }, [
+        row({ layout: { gap: 10, align: 'center' } }, [T('黑市', 17, C.ink, 700), T('每趟回来换一批货', 13, C.inkSoft), spacer(), button('btn-reroll', `换一批 ${money(PRICES.reroll)}`, () => h.act('reroll'), { disabled: m.cash < PRICES.reroll, h: 34, size: 14 })]),
+        row({ layout: { gap: 10 } }, marketKids),
+      ]),
+      panel({ layout: { gap: 8 } }, [
+        row({ layout: { gap: 10, align: 'center' } }, [T('门路', 17, C.ink, 700), T('只给你更多选择，不替你担风险', 13, C.inkSoft)]),
+        row({ layout: { gap: 26 } }, [
+          col({ layout: { gap: 8, grow: 1 } }, [
+            upgrade('buysafe', `保险箱 ${m.safeSlots} / ${META_LIMITS.safeSlots} 格`, '多锁一样东西：被抓也带得走', safe, () => h.act('buySafe')),
+            upgrade('buygear', `装备栏 ${m.gearSlots} / ${META_LIMITS.gearSlots} 张`, '多带一张装备牌出战', gear, () => h.act('buyGear')),
+          ]),
+          col({ layout: { gap: 8, grow: 1 } }, (['peek', 'bury', 'muffle'] as const).map((id) => upgrade(`buygadget-${id}`, `${GADGET_NAME[id].name} ×${m.gadgets[id]}（每趟）`, GADGET_NAME[id].hint, gadgetPrice(m, id), () => h.act('buyGadget', id)))),
+        ]),
+      ]),
+    ]),
+  ]);
+}
+
+// ───────────────────────── 整棵树 ─────────────────────────
+
+export function buildHud(h: HudHost): UiNode {
+  const kids: UiNode[] = [];
+  const s = h.raid;
+  if (h.screen === 'hideout') kids.push(hideoutScreen(h));
+  else if (s !== null) {
+    kids.push(topBar(h, s));
+    if (s.phase === 'room' || s.phase === 'escape') {
+      kids.push(turnPanel(h, s));
+      kids.push(deckPanel(s));
+      kids.push(actionBar(h, s));
+      const modal = pendingModal(h, s);
+      if (modal !== null) kids.push(modal);
+    } else if (s.phase === 'route') kids.push(routeScreen(h, s));
+    else if (s.phase === 'loot') kids.push(lootScreen(h, s));
+    if (h.screen === 'debrief' && h.settlement !== null) kids.push(debriefScreen(h));
+  }
+  // 盖着面板的时候（选路、分赃、结算、据点）提示放到最下面，不压标题
+  const overlay = h.screen !== 'raid' || (s !== null && s.phase !== 'room' && s.phase !== 'escape');
+  if (h.toast !== null) {
+    kids.push(
+      row({ key: 'toast', id: 'toast', layout: { inset: overlay ? { left: 0, right: 0, bottom: 34 } : { left: 0, right: 0, top: 146 }, justify: 'center' }, transition: { opacity: 0.18, offset: 0.18 } }, [
+        box({ layout: { padding: [10, 26] }, look: { fill: [0.02, 0.03, 0.05, 0.92], radius: 12, border: { width: 2, color: h.toast.color }, shadow: { blur: 20, y: 6, color: [0, 0, 0, 0.6] } } }, [T(h.toast.text, 24, h.toast.color, 700, { wrap: false })]),
+      ]),
+    );
+  }
+  return box({ key: 'root', layout: { width: '100%', height: '100%' } }, kids);
+}

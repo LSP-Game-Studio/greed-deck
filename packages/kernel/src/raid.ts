@@ -722,3 +722,31 @@ export function rowKindCount(s: RaidState, kind: ToolKind): number {
   }
   return n;
 }
+
+export interface DeckTotals {
+  count: number;
+  /** 净噪音合计（消音的牌是负的） */
+  noise: number;
+  /** 牌面进度合计（不算连携和手热） */
+  progress: number;
+  /** 其中战利品几张 */
+  loot: number;
+}
+
+/** 整副牌加起来（界面的"这副牌一轮能做多少、有多吵"） */
+export function deckTotals(s: RaidState): DeckTotals {
+  const t: DeckTotals = { count: 0, noise: 0, progress: 0, loot: 0 };
+  for (const c of s.cards) {
+    if (c.gone || s.exhausted.includes(c.uid)) continue;
+    t.count++;
+    if (c.loot) {
+      t.loot++;
+      t.noise += lootDef(c.id).noise;
+    } else {
+      const st = instStats(c);
+      t.noise += st.noise;
+      t.progress += st.progress;
+    }
+  }
+  return t;
+}
