@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - engine/packages/*
+  - engine/tools/*
+  - apps/*
+  - tools/*
+
+onlyBuiltDependencies:
+  - esbuild
+  - sharp

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.log
+.vite/
+.vitest/
+.cache/
+
+# 截图自检输出
+tools/shot/out/
+apps/web/qa/out/
+
+# IDE
+.idea/
+.vs/
+
+# 本机密钥，绝不入库
+.env
+.env.local
