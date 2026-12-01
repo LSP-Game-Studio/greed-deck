@@ -4,7 +4,7 @@
 //           右：牌库构成（算牌用）；下：翻牌 / 收手 / 手法
 //   选路、分赃、待定的选择（抛砖引玉、奔逃割肉）、结算：盖在台子上面的面板
 // 每帧在变的数（噪音条、进度条）是 Cell：改了只改实例行，不对账、不布局；别的在 Game 每做一步之后整棵重建。
-import { bar, box, col, row, spacer, text } from '@dream/ui';
+import { bar, box, col, row, scroll, spacer, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
   CREW_DECK,
@@ -227,7 +227,7 @@ function topBar(h: HudHost, s: RaidState): UiNode {
     const escaping = spec.type === 'escape';
     kids.push(
       panel({ key: 'room', id: 'hud-room', layout: { width: 440, gap: 6 } }, [
-        row({ layout: { gap: 8, align: 'center' } }, [T(spec.name, 22, C.ink, 700, { wrap: false }), tag(tg.name, tg.color), spacer(), T(`第 ${Math.min(s.tier + 1, s.tuning.tiers)} / ${s.tuning.tiers} 层`, 13, C.inkSoft)]),
+        row({ layout: { gap: 8, align: 'center' } }, [T(spec.name, 22, C.ink, 700, { wrap: false }), tag(tg.name, tg.color), spacer(), T(escaping ? `做完了 ${s.cleared} 间` : `第 ${Math.min(s.tier + 1, s.tuning.tiers)} / ${s.tuning.tiers} 层`, 13, C.inkSoft)]),
         row({ layout: { gap: 10, align: 'center' } }, [
           T(escaping ? '步数' : '进度', 14, C.inkSoft),
           bar(h.cells.progress, { trail: h.cells.progressTrail, fill: escaping ? C.orange : C.gold, back: C.buttonPress, radius: 7, layout: { grow: 1, height: 14 } }),
@@ -341,23 +341,22 @@ function deckPanel(s: RaidState): UiNode {
 }
 
 function actionBar(h: HudHost, s: RaidState): UiNode {
-  const lock = h.locked;
   const escaping = s.phase === 'escape';
   const kids: UiNode[] = [];
   for (const id of ['peek', 'bury', 'muffle'] as const) {
     const g = GADGET_NAME[id];
-    kids.push(button(`btn-${id}`, `${g.name} ×${s.gadgets[id]}`, () => h.act('gadget', id), { disabled: lock || !canUse(s, id), sub: `[${g.key}] ${g.hint}`, h: 54, w: 168, size: 16 }));
+    kids.push(button(`btn-${id}`, `${g.name} ×${s.gadgets[id]}`, () => h.act('gadget', id), { disabled: !canUse(s, id), sub: `[${g.key}] ${g.hint}`, h: 54, w: 168, size: 16 }));
   }
   kids.push(box({ key: 'gap', layout: { width: 10 } }));
   const p = nextBustChance(s);
-  kids.push(button('btn-flip', '翻 牌', () => h.act('flip'), { kind: 'primary', disabled: lock || !canFlip(s), sub: `[空格] 爆牌率 ${pct(p)}`, h: 64, w: 210, size: 24 }));
-  kids.push(button('btn-bank', '收 手', () => h.act('bank'), { kind: 'good', disabled: lock || !canBank(s) || s.row.length === 0, sub: `[回车] 记下 +${s.turn.gain}`, h: 64, w: 190, size: 22 }));
+  kids.push(button('btn-flip', '翻 牌', () => h.act('flip'), { kind: 'primary', disabled: !canFlip(s), sub: `[空格] 爆牌率 ${pct(p)}`, h: 64, w: 210, size: 24 }));
+  kids.push(button('btn-bank', '收 手', () => h.act('bank'), { kind: 'good', disabled: !canBank(s) || s.row.length === 0, sub: `[回车] 记下 +${s.turn.gain}`, h: 64, w: 190, size: 22 }));
   if (escaping) {
     const last = s.row.length > 0 ? cardOf(s, s.row[s.row.length - 1]!) : null;
     const can = canDrop(s) && s.pending === null;
-    kids.push(button('btn-drop', can && last !== null ? `丢掉${lootDef(last.id).name}` : '割 肉', () => h.act('drop'), { kind: 'danger', disabled: lock || !can, sub: can && last !== null ? `[D] 抹掉噪音，损失 ${money(lootValue(last))}` : '[D] 刚翻出赃物时可丢', h: 54, w: 210, size: 16 }));
+    kids.push(button('btn-drop', can && last !== null ? `丢掉${lootDef(last.id).name}` : '割 肉', () => h.act('drop'), { kind: 'danger', disabled: !can, sub: can && last !== null ? `[D] 抹掉噪音，损失 ${money(lootValue(last))}` : '[D] 刚翻出赃物时可丢', h: 54, w: 210, size: 16 }));
   } else {
-    kids.push(button('btn-abort', '放弃这间', () => h.act('abort'), { kind: 'ghost', disabled: lock || !canAbort(s) || s.cleared < 1, sub: '直接奔逃', h: 54, w: 130, size: 15, tip: '两回合之间可以扔下这间房直接跑：这间的东西就没了' }));
+    kids.push(button('btn-abort', '放弃这间', () => h.act('abort'), { kind: 'ghost', disabled: !canAbort(s) || s.cleared < 1, sub: '直接奔逃', h: 54, w: 130, size: 15, tip: '两回合之间可以扔下这间房直接跑：这间的东西就没了' }));
   }
   return row({ key: 'actions', id: 'hud-actions', layout: { inset: { left: 0, right: 0, bottom: 18 }, justify: 'center', align: 'end', gap: 10 } }, kids);
 }
@@ -391,7 +390,7 @@ function pendingModal(h: HudHost, s: RaidState): UiNode | null {
     );
     kids.push(row({ layout: { justify: 'center' } }, [button('btn-pending-keep', '不销毁', () => h.act('pending', -1), { h: 46 })]));
   }
-  return box({ key: 'pending', id: 'modal-pending', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center' }, look: { fill: C.shade } }, [panel({ layout: { padding: 26, gap: 14, width: 640 }, look: { border: { width: 2, color: p.t === 'bustDrop' ? C.red : C.gold } } }, kids)]);
+  return box({ key: 'pending', id: 'modal-pending', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'end', padding: [0, 0, 130, 0] }, look: { fill: [0.02, 0.03, 0.05, 0.45] } }, [panel({ layout: { padding: 22, gap: 12, width: 640 }, look: { border: { width: 2, color: p.t === 'bustDrop' ? C.red : C.gold } } }, kids)]);
 }
 
 // ───────────────────────── 选路 ─────────────────────────
@@ -422,7 +421,7 @@ function routeCard(h: HudHost, s: RaidState, spec: RoomSpec, i: number): UiNode 
   }
   body.push(T(`三选一：${DRAFT_NAME[spec.draft]}`, 13, C.inkSoft));
   body.push(spacer());
-  body.push(button(`btn-route-${i}`, spec.rest ? '钻进去' : '进 去', () => h.act('route', i), { kind: spec.rest ? 'good' : 'primary', disabled: h.locked, w: '100%', h: 48 }));
+  body.push(button(`btn-route-${i}`, spec.rest ? '钻进去' : '进 去', () => h.act('route', i), { kind: spec.rest ? 'good' : 'primary', w: '100%', h: 48 }));
   return col({ key: `route${i}`, layout: { width: 300, height: 318, padding: 0, gap: 0 }, look: { fill: C.panelSolid, radius: 14, border: { width: 2, color: tg.color }, shadow: { blur: 18, y: 6, color: [0, 0, 0, 0.5] } } }, [
     box({ layout: { height: 8 }, look: { fill: tg.color, radius: 4 } }),
     col({ layout: { padding: [10, 16, 14, 16], gap: 8, grow: 1 } }, [row({ layout: { gap: 8, align: 'center' } }, [T(spec.name, 21, C.ink, 700, { wrap: false }), spacer(), tag(tg.name, tg.color, 13)]), ...body]),
@@ -444,7 +443,7 @@ function safePanel(h: HudHost, s: RaidState, width: number): UiNode {
         layout: { gap: 6, align: 'center', padding: [5, 9] },
         look: { fill: c.insured ? [0.02, 0.12, 0.16, 1] : C.buttonPress, radius: 8, border: { width: c.insured ? 2 : 1, color: c.insured ? C.cyan : C.edge }, opacity: can ? 1 : 0.55 },
         states: { hover: { fill: C.buttonHover } },
-        ...(can && !h.locked ? { onTap: () => h.act('insure', c.uid) } : {}),
+        ...(can ? { onTap: () => h.act('insure', c.uid) } : {}),
       },
       [box({ layout: { width: 8, height: 8, shrink: 0 }, look: { fill: color, radius: 4 } }), T(cardName(c), 13, c.loot ? color : C.ink, 700, { wrap: false }), T(what, 12, C.inkSoft, 400, { wrap: false }), spacer(), T(c.insured ? '已锁' : '', 12, C.cyan, 700, { wrap: false })],
     );
@@ -480,7 +479,7 @@ function routeScreen(h: HudHost, s: RaidState): UiNode {
     T(`现在背着 ${bag.length} 件赃物，噪音合计 ${noise}。`, 14, bag.length > 0 ? C.ink : C.inkDim, 700),
     T(can ? `带出去值 ${money(bagValue(s) + s.pocket)}` : '至少做完一间房才能撤', 14, can ? C.gold : C.inkDim, 700),
     spacer(),
-    button('btn-extract', '撤！', () => h.act('extract'), { kind: 'danger', disabled: h.locked || !can, w: '100%', h: 48 }),
+    button('btn-extract', '撤！', () => h.act('extract'), { kind: 'danger', disabled: !can, w: '100%', h: 48 }),
   ]);
   return col({ key: 'route', id: 'screen-route', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center', gap: 16 }, look: { fill: C.shade } }, [
     T(last ? '已经到底了：只能撤' : s.cleared === 0 ? '第 1 层：从哪进？' : `第 ${s.tier + 1} 层：接着往里走，还是见好就收？`, 30, C.ink, 700),
@@ -504,14 +503,14 @@ function lootScreen(h: HudHost, s: RaidState): UiNode {
       );
       footer.push(
         row({ layout: { gap: 8 } }, [
-          button(`btn-take-${i}`, '拿 走', () => h.act('take', i), { kind: 'primary', disabled: h.locked, h: 40, grow: 1, size: 16 }),
-          button(`btn-skip-${i}`, '不要', () => h.act('skip', i), { disabled: h.locked, h: 40, size: 15 }),
+          button(`btn-take-${i}`, '拿 走', () => h.act('take', i), { kind: 'primary', h: 40, grow: 1, size: 16 }),
+          button(`btn-skip-${i}`, '不要', () => h.act('skip', i), { h: 40, size: 15 }),
         ]),
       );
     } else footer.push(T(it.state === 'taken' ? '已装包：洗进牌库了' : '留下了', 14, it.state === 'taken' ? C.gold : C.inkDim, 700));
     return lootCard(it.id, l.value, { key: `loot${i}`, footer, dim: it.state === 'skipped' });
   });
-  const draftKids: UiNode[] = o.draft.map((id, i) => toolCard(id, false, { key: `draft${i}`, w: 300, tapId: `btn-draft-${i}`, ...(o.drafted || h.locked ? { dim: o.drafted } : { onTap: () => h.act('draft', i) }) }));
+  const draftKids: UiNode[] = o.draft.map((id, i) => toolCard(id, false, { key: `draft${i}`, w: 300, tapId: `btn-draft-${i}`, ...(o.drafted ? { dim: true } : { onTap: () => h.act('draft', i) }) }));
   const pendingLeft = o.items.filter((it) => it.state === 'pending').length;
   const W = 1010;
   return col({ key: 'loot', id: 'screen-loot', layout: { inset: { left: 0, right: 0, top: 0, bottom: 0 }, align: 'center', justify: 'center', gap: 12 }, look: { fill: C.shade } }, [
@@ -532,7 +531,7 @@ function lootScreen(h: HudHost, s: RaidState): UiNode {
       safePanel(h, s, 380),
       panel({ layout: { gap: 10, padding: [12, 20], grow: 1 } }, [
         deckSummary(s),
-        row({ layout: { justify: 'end' } }, [button('btn-proceed', pendingLeft > 0 ? `剩下 ${pendingLeft} 件不要了，走` : '走，看下一步', () => h.act('proceed'), { kind: 'primary', disabled: h.locked, h: 48, w: 300 })]),
+        row({ layout: { justify: 'end' } }, [button('btn-proceed', pendingLeft > 0 ? `剩下 ${pendingLeft} 件不要了，走` : '走，看下一步', () => h.act('proceed'), { kind: 'primary', h: 48, w: 300 })]),
       ]),
     ]),
   ]);
@@ -621,7 +620,7 @@ function hideoutScreen(h: HudHost): UiNode {
         row({ layout: { gap: 22, align: 'end' } }, [stat('现金', money(m.cash), C.gold, 30), stat('已出动', `${m.stats.raids} 趟`), stat('撤出 / 被抓', `${m.stats.extracted} / ${m.stats.caught}`)]),
         row({ layout: { gap: 22 } }, [stat('单趟最高', money(m.stats.bestHaul), C.ink, 16), stat('累计到手', money(m.stats.totalCash), C.ink, 16)]),
       ]),
-      panel({ layout: { gap: 6, grow: 1 } }, [T('规矩', 17, C.ink, 700), ...RULES.map((r, i) => row({ key: `r${i}`, layout: { gap: 8, align: 'start' } }, [T(`${i + 1}`, 13, C.gold, 700, { layout: { width: 14, shrink: 0 } }), T(r, 13, C.inkSoft, 400, { layout: { width: 318 } })]))]),
+      panel({ layout: { gap: 6, grow: 1 } }, [T('规矩', 17, C.ink, 700), ...RULES.map((r, i) => row({ key: `r${i}`, layout: { gap: 8, align: 'start' } }, [T(`${i + 1}`, 13, C.gold, 700, { layout: { width: 14, shrink: 0 } }), T(r, 13, C.inkSoft, 400, { layout: { grow: 1 } })]))]),
       button('btn-start', `出发：第 ${m.raidNum} 趟`, () => h.act('start'), { kind: 'primary', h: 66, size: 26, sub: '[回车]' }),
     ]),
     col({ layout: { grow: 1, gap: 14 } }, [
@@ -631,8 +630,8 @@ function hideoutScreen(h: HudHost): UiNode {
       ]),
       panel({ layout: { gap: 8 } }, [
         row({ layout: { gap: 10, align: 'center' } }, [T('装备牌', 17, C.ink, 700), T(`出战 ${m.loadout.length} / ${m.gearSlots} 张 · 带进去的被抓就没收`, 13, C.inkSoft), spacer(), T(`仓库 ${m.stash.length} 张`, 13, C.inkDim)]),
-        stashKids.length > 0 ? row({ layout: { gap: 10 } }, stashKids.slice(0, 5)) : T('仓库是空的。去黑市买，或者带新牌撤出来。', 14, C.inkDim),
-        ...(stashKids.length > 5 ? [row({ layout: { gap: 10 } }, stashKids.slice(5, 10))] : []),
+        stashKids.length > 0 ? scroll({ id: 'stash-scroll', axis: 'x', layout: { dir: 'row', gap: 10 } }, stashKids) : T('仓库是空的。去黑市买，或者带新牌撤出来。', 14, C.inkDim),
+        ...(stashKids.length > 5 ? [T('牌多了可以左右拖 / 滚轮翻', 12, C.inkDim)] : []),
       ]),
       panel({ layout: { gap: 8 } }, [
         row({ layout: { gap: 10, align: 'center' } }, [T('黑市', 17, C.ink, 700), T('每趟回来换一批货', 13, C.inkSoft), spacer(), button('btn-reroll', `换一批 ${money(PRICES.reroll)}`, () => h.act('reroll'), { disabled: m.cash < PRICES.reroll, h: 34, size: 14 })]),

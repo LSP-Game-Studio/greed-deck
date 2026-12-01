@@ -210,12 +210,12 @@ try {
   await click('btn-home');
   s = await state();
   check('回据点：钱到账、新牌入库', s.screen === 'hideout' && s.cash === cashAfter && s.stash >= 2, `cash ${s.cash} stash ${s.stash}`);
-  await cheat('cash', 3000);
+  await cheat('cash', 4000);
   await sleep(200);
-  await click('btn-buy-0');
+  for (let i = 0; i < 4; i++) await click(`btn-buy-${i}`);
   await click('btn-buysafe');
   s = await state();
-  check('黑市：买了牌、扩了保险箱', s.stash >= 3);
+  check('黑市：买了 4 张牌、扩了保险箱', s.stash >= 6, `stash ${s.stash}`);
   await sleep(300);
   await shot('16-hideout-market');
 
