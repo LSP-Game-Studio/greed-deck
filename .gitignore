@@ -16,3 +16,6 @@ apps/web/qa/out/
 # 本机密钥，绝不入库
 .env
 .env.local
+
+# Firebase 发布工具的本地缓存
+.firebase/

@@ -14,7 +14,8 @@
     "check": "pnpm typecheck && pnpm test",
     "sim": "tsx tools/sim/src/cli.ts",
     "shot": "node engine/tools/shot/shot.mjs",
-    "qa": "node apps/web/qa/raid.mjs"
+    "qa": "node apps/web/qa/raid.mjs",
+    "deploy:web": "pnpm check && pnpm build && pnpm dlx firebase-tools@15 deploy --only hosting --non-interactive"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
