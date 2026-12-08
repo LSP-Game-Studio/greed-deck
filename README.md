@@ -30,7 +30,7 @@ pnpm build      # 生产构建，输出 apps/web/dist/
 
 地址参数：`?seed=数字` 固定随机，`?fresh=1` 不读存档，`?mute=1` 静音，`?fast=1` 动画一步到位。存档在浏览器的 localStorage，只存局外。
 
-线上试玩：<https://greed-deck.web.app>（Firebase Hosting；手动发布：`pnpm deploy:web`，要先 `firebase login`）。
+线上试玩：<https://greed.lspstudio.app>（手动发布：`pnpm deploy:web`，发布地址和密钥放在本机的 `~/.lsp-games.env`，见 `scripts/deploy-site.mjs` 的文件头）。
 
 ## 检查
 
