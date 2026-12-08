@@ -15,7 +15,7 @@
     "sim": "tsx tools/sim/src/cli.ts",
     "shot": "node engine/tools/shot/shot.mjs",
     "qa": "node apps/web/qa/raid.mjs",
-    "deploy:web": "pnpm check && pnpm build && node scripts/deploy-site.mjs greed apps/web/dist",
+    "deploy:web": "pnpm check && pnpm build && node scripts/deploy-site.mjs greed apps/web/dist && pnpm deploy:firebase",
     "deploy:firebase": "pnpm dlx firebase-tools@15 deploy --only hosting --non-interactive"
   },
   "devDependencies": {
