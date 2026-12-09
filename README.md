@@ -30,6 +30,8 @@ pnpm build      # 生产构建，输出 apps/web/dist/
 
 地址参数：`?seed=数字` 固定随机，`?fresh=1` 不读存档，`?mute=1` 静音，`?fast=1` 动画一步到位。存档在浏览器的 localStorage，只存局外。
 
+画面右下角的小字是版本号（`轮次 · 提交`），点一下复制；反馈问题时带上它。线上的 `/build.json` 是同一个版本号。开新一轮只改仓库根 `package.json` 的 `"round"`。
+
 线上试玩：<https://greed.lspstudio.app>（手动发布：`pnpm deploy:web`，发布地址和密钥放在本机的 `~/.lsp-games.env`，见 `scripts/deploy-site.mjs` 的文件头）。
 
 ## 检查

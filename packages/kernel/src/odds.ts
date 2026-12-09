@@ -1,6 +1,6 @@
 // 爆牌的概率：钩子要"看得见"，这里算出来的数就是界面上显示的数。
 //   nextBustChance  下一张翻出来就爆的概率（精确：数牌库里哪些牌会让噪音过线）
-//   bustWithin      一摞牌洗匀后连翻 k 张，中途爆掉的概率（蒙特卡洛，固定种子：同一副牌永远是同一个数）
+//   bustWithin      一摞牌洗匀后连翻 k 张，中途爆掉的概率（蒙特卡洛，固定种子：同一副牌永远是同一个数；最近 64 个答案记着，同样的问题不重算）
 //   previewTake     拿下这件战利品之后，"连翻 k 张的爆牌率"从多少变成多少
 import { cardDef, lootDef, statsOf } from './cards';
 import { cardOf, capNow } from './raid';
@@ -45,10 +45,29 @@ export function nextBustChance(s: RaidState): number {
   return n / pile.length;
 }
 
-/** 一摞牌洗匀后连翻 k 张，中途爆掉的概率 */
+/** bustWithin 记住的结果：键是牌的顺序和每张的规格（顺序也算：同一副牌换了顺序，固定种子抽出来的数不一样）加上参数 */
+const BUST_MEMO = new Map<string, number>();
+const BUST_MEMO_MAX = 64;
+
+/**
+ * 一摞牌洗匀后连翻 k 张，中途爆掉的概率。
+ * 界面每刷新一次就要问一遍（战利品那一页一件要问两遍），牌没变时答案也不变：同样的输入直接给记住的数，和重算的一模一样
+ */
 export function bustWithin(deck: readonly FlipSpec[], k: number, cap: number, samples = 4000, seed = 20261201): number {
   const n = deck.length;
   if (n === 0 || k <= 0) return 0;
+  let key = `${k}|${cap}|${samples}|${seed}|`;
+  for (const f of deck) key += `${f.loot ? 1 : 0},${f.noise},${f.capAdd},${f.silence ? 1 : 0};`;
+  const hit = BUST_MEMO.get(key);
+  if (hit !== undefined) return hit;
+  const p = simulateBust(deck, k, cap, samples, seed);
+  if (BUST_MEMO.size >= BUST_MEMO_MAX) BUST_MEMO.delete(BUST_MEMO.keys().next().value!);
+  BUST_MEMO.set(key, p);
+  return p;
+}
+
+function simulateBust(deck: readonly FlipSpec[], k: number, cap: number, samples: number, seed: number): number {
+  const n = deck.length;
   const rng = createRng(seed);
   const idx = new Int32Array(n);
   let busts = 0;

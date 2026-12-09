@@ -42,6 +42,9 @@ importers:
         specifier: workspace:*
         version: link:../../packages/kernel
     devDependencies:
+      '@dream/buildinfo':
+        specifier: workspace:*
+        version: link:../../engine/tools/buildinfo
       puppeteer-core:
         specifier: ^25.17.0
         version: 25.19.0
@@ -100,6 +103,8 @@ importers:
       sharp:
         specifier: ^0.35.5
         version: 0.35.6(@types/node@26.6.11)
+
+  engine/tools/buildinfo: {}
 
   engine/tools/shot:
     dependencies:
