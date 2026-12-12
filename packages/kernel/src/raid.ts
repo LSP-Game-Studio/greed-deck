@@ -4,6 +4,7 @@
 // 回合：从牌库顶一张一张翻。每张牌加噪音、加进度（奔逃时加步数）。随时可以收手，把这一回合的进度记下来；
 //   噪音超过上限 = 爆牌：这一回合的进度作废、警戒 +1。巡逻钟走完还没做完，每回合再 +1 警戒。警戒到顶 = 被抓。
 // 战利品拿了就洗进牌库：翻到它只出声、不干活。
+import { t } from '@dream/i18n';
 import { CREW_DECK, cardDef, lootDef, statsOf } from './cards';
 import type { CardStats, ToolKind } from './cards';
 import type { Rng } from './rng';
@@ -295,9 +296,9 @@ export function canExtract(s: RaidState): boolean {
 }
 
 export function chooseRoute(s: RaidState, index: number): RaidEvent[] {
-  if (s.phase !== 'route') fail('现在不是选路的时候');
+  if (s.phase !== 'route') fail(t('现在不是选路的时候'));
   const spec = s.routes[index];
-  if (spec === undefined) fail('没有这条路');
+  if (spec === undefined) fail(t('没有这条路'));
   const ev: RaidEvent[] = [{ t: 'enter', room: spec }];
   if (spec.rest) {
     addHeat(s, -1, 'rest', ev);
@@ -328,7 +329,7 @@ function startEscape(s: RaidState, ev: RaidEvent[]): void {
 
 /** 叫撤离：开始奔逃 */
 export function extract(s: RaidState): RaidEvent[] {
-  if (!canExtract(s)) fail('现在不能撤离');
+  if (!canExtract(s)) fail(t('现在不能撤离'));
   const ev: RaidEvent[] = [];
   startEscape(s, ev);
   return ev;
@@ -340,7 +341,7 @@ export function canAbort(s: RaidState): boolean {
 }
 
 export function abortRoom(s: RaidState): RaidEvent[] {
-  if (!canAbort(s)) fail('现在不能放弃');
+  if (!canAbort(s)) fail(t('现在不能放弃'));
   const ev: RaidEvent[] = [];
   startEscape(s, ev);
   return ev;
@@ -358,14 +359,14 @@ export function canBank(s: RaidState): boolean {
 
 /** 翻一张 */
 export function flip(s: RaidState): RaidEvent[] {
-  if (!canFlip(s)) fail('现在不能翻牌');
+  if (!canFlip(s)) fail(t('现在不能翻牌'));
   const ev: RaidEvent[] = [];
   refill(s, ev);
   const uid = s.draw.pop()!;
   if (s.revealed > 0) s.revealed--;
   const c = cardOf(s, uid);
   const escaping = s.phase === 'escape';
-  const t = s.turn;
+  const turn = s.turn;
   const position = s.row.length + 1;
   const prev = s.row.length > 0 ? cardOf(s, s.row[s.row.length - 1]!) : null;
   let noiseDelta = 0;
@@ -373,16 +374,16 @@ export function flip(s: RaidState): RaidEvent[] {
   let pending: Pending | null = null;
 
   if (c.loot) {
-    noiseDelta = t.silenceNextLoot ? 0 : lootDef(c.id).noise;
-    t.silenceNextLoot = false;
-    t.noise += noiseDelta;
-    t.lootFlipped++;
+    noiseDelta = turn.silenceNextLoot ? 0 : lootDef(c.id).noise;
+    turn.silenceNextLoot = false;
+    turn.noise += noiseDelta;
+    turn.lootFlipped++;
   } else {
     const d = cardDef(c.id);
     const st = statsOf(d, c.up);
-    const before = t.noise;
-    t.noise = Math.max(0, t.noise + st.noise);
-    noiseDelta = t.noise - before;
+    const before = turn.noise;
+    turn.noise = Math.max(0, turn.noise + st.noise);
+    noiseDelta = turn.noise - before;
     gain = (escaping ? 1 + st.dist : st.progress) + streakBonus(position, s.tuning);
     for (const f of st.fx) {
       switch (f.t) {
@@ -403,7 +404,7 @@ export function flip(s: RaidState): RaidEvent[] {
           if (!escaping && position >= f.n) gain += f.bonus;
           break;
         case 'cap':
-          t.capBonus += f.add;
+          turn.capBonus += f.add;
           break;
         case 'peek':
           if (refill(s, ev)) {
@@ -412,13 +413,13 @@ export function flip(s: RaidState): RaidEvent[] {
           }
           break;
         case 'noiseScale':
-          if (!escaping) gain += Math.floor(t.noise * f.mul);
+          if (!escaping) gain += Math.floor(turn.noise * f.mul);
           break;
         case 'perLoot':
-          if (!escaping) gain += t.lootFlipped * f.bonus;
+          if (!escaping) gain += turn.lootFlipped * f.bonus;
           break;
         case 'silenceNextLoot':
-          t.silenceNextLoot = true;
+          turn.silenceNextLoot = true;
           break;
         case 'appraise':
           if (prev !== null && prev.loot) {
@@ -427,10 +428,10 @@ export function flip(s: RaidState): RaidEvent[] {
           }
           break;
         case 'quiet':
-          if (!escaping && t.noise <= f.max) gain += f.bonus;
+          if (!escaping && turn.noise <= f.max) gain += f.bonus;
           break;
         case 'bustShield':
-          t.bustShield = true;
+          turn.bustShield = true;
           break;
         case 'sacrifice': {
           const options = s.row.filter((r) => cardOf(s, r).loot);
@@ -438,20 +439,20 @@ export function flip(s: RaidState): RaidEvent[] {
           break;
         }
         case 'cool':
-          t.coolMax = Math.max(t.coolMax, f.max);
+          turn.coolMax = Math.max(turn.coolMax, f.max);
           break;
       }
     }
   }
   s.row.push(uid);
-  t.rowNoise.push(noiseDelta);
-  t.rowGain.push(gain);
-  t.gain += gain;
+  turn.rowNoise.push(noiseDelta);
+  turn.rowGain.push(gain);
+  turn.gain += gain;
   s.stats.flips++;
   const cap = capNow(s);
-  ev.push({ t: 'flip', uid, noiseDelta, gain, noise: t.noise, cap, turnGain: t.gain, position });
+  ev.push({ t: 'flip', uid, noiseDelta, gain, noise: turn.noise, cap, turnGain: turn.gain, position });
 
-  if (t.noise > cap) {
+  if (turn.noise > cap) {
     if (escaping && c.loot) {
       // 奔逃时最后一下还来得及割肉
       s.pending = { t: 'bustDrop', uid };
@@ -549,7 +550,7 @@ function finishRoom(s: RaidState, ev: RaidEvent[]): void {
 
 /** 收手 */
 export function bank(s: RaidState): RaidEvent[] {
-  if (!canBank(s)) fail('现在不能收手');
+  if (!canBank(s)) fail(t('现在不能收手'));
   const ev: RaidEvent[] = [];
   bankInner(s, ev);
   return ev;
@@ -573,7 +574,7 @@ function removeFromRow(s: RaidState, uid: number): void {
 }
 
 export function dropLast(s: RaidState): RaidEvent[] {
-  if (!canDrop(s)) fail('现在没有能丢的东西');
+  if (!canDrop(s)) fail(t('现在没有能丢的东西'));
   const uid = s.row[s.row.length - 1]!;
   const c = cardOf(s, uid);
   const ev: RaidEvent[] = [{ t: 'drop', uid, value: lootValue(c) }];
@@ -588,7 +589,7 @@ export function dropLast(s: RaidState): RaidEvent[] {
 /** 待定的选择：抛砖引玉（choice = 要销毁的那张的 uid，或 null 不销毁）；奔逃爆牌（null = 认了） */
 export function resolvePending(s: RaidState, choice: number | null): RaidEvent[] {
   const p = s.pending;
-  if (p === null) fail('没有待定的选择');
+  if (p === null) fail(t('没有待定的选择'));
   const ev: RaidEvent[] = [];
   if (p.t === 'bustDrop') {
     if (choice !== null) return dropLast(s);
@@ -597,7 +598,7 @@ export function resolvePending(s: RaidState, choice: number | null): RaidEvent[]
   }
   s.pending = null;
   if (choice !== null) {
-    if (!p.options.includes(choice)) fail('不能销毁这一张');
+    if (!p.options.includes(choice)) fail(t('不能销毁这一张'));
     const c = cardOf(s, choice);
     removeFromRow(s, choice);
     c.gone = true;
@@ -622,7 +623,7 @@ export function canUse(s: RaidState, id: GadgetId): boolean {
 
 /** 窥视：亮出牌库顶；压底：把牌库顶压到最底下；消音：本回合上限 +3 */
 export function useGadget(s: RaidState, id: GadgetId): RaidEvent[] {
-  if (!canUse(s, id)) fail('这个手法现在用不了');
+  if (!canUse(s, id)) fail(t('这个手法现在用不了'));
   const ev: RaidEvent[] = [{ t: 'gadget', id }];
   s.gadgets[id]--;
   if (id === 'peek') {
@@ -643,7 +644,7 @@ export function useGadget(s: RaidState, id: GadgetId): RaidEvent[] {
 
 export function takeLoot(s: RaidState, index: number): RaidEvent[] {
   const item = s.phase === 'loot' ? s.offer?.items[index] : undefined;
-  if (item === undefined || item.state !== 'pending') fail('拿不了这一件');
+  if (item === undefined || item.state !== 'pending') fail(t('拿不了这一件'));
   item.state = 'taken';
   const inst = addCard(s, item.id, true, 'loot', false, -1);
   return [{ t: 'take', uid: inst.uid }];
@@ -651,7 +652,7 @@ export function takeLoot(s: RaidState, index: number): RaidEvent[] {
 
 export function skipLoot(s: RaidState, index: number): RaidEvent[] {
   const item = s.phase === 'loot' ? s.offer?.items[index] : undefined;
-  if (item === undefined || item.state !== 'pending') fail('这一件已经定了');
+  if (item === undefined || item.state !== 'pending') fail(t('这一件已经定了'));
   item.state = 'skipped';
   return [];
 }
@@ -659,9 +660,9 @@ export function skipLoot(s: RaidState, index: number): RaidEvent[] {
 /** 三选一：拿第几张 */
 export function draftCard(s: RaidState, index: number): RaidEvent[] {
   const o = s.phase === 'loot' ? s.offer : null;
-  if (o === null || o === undefined || o.drafted) fail('现在不能选牌');
+  if (o === null || o === undefined || o.drafted) fail(t('现在不能选牌'));
   const id = o.draft[index];
-  if (id === undefined) fail('没有这张牌');
+  if (id === undefined) fail(t('没有这张牌'));
   o.drafted = true;
   const inst = addCard(s, id, false, 'draft', false, -1);
   return [{ t: 'draft', uid: inst.uid }];
@@ -682,7 +683,7 @@ export function canInsure(s: RaidState, uid: number): boolean {
 }
 
 export function toggleInsure(s: RaidState, uid: number): RaidEvent[] {
-  if (!canInsure(s, uid)) fail('保险箱放不下了');
+  if (!canInsure(s, uid)) fail(t('保险箱放不下了'));
   const c = cardOf(s, uid);
   c.insured = !c.insured;
   return [];
@@ -690,7 +691,7 @@ export function toggleInsure(s: RaidState, uid: number): RaidEvent[] {
 
 /** 分完赃：没表态的战利品算不拿，去选下一条路 */
 export function proceed(s: RaidState): RaidEvent[] {
-  if (s.phase !== 'loot' || s.offer === null) fail('现在不是分赃的时候');
+  if (s.phase !== 'loot' || s.offer === null) fail(t('现在不是分赃的时候'));
   for (const it of s.offer.items) if (it.state === 'pending') it.state = 'skipped';
   s.offer = null;
   s.room = null;

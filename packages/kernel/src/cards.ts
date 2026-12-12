@@ -1,6 +1,8 @@
+// i18n: strings
 // 牌的定义：工具牌（撬 / 钻 / 黑 / 身法 / 财神）和战利品。
 // 每张牌只有三样数：噪音、进度、奔逃时额外的步数，加一串声明式的效果（Fx）。效果怎么结算在 raid.ts 的 resolveFlip 里。
 // 文案由 describe() 从数值生成：数值改了字跟着改，调参不用改两处。
+import { t } from '@dream/i18n';
 
 export type ToolKind = 'pick' | 'drill' | 'hack' | 'move' | 'payoff';
 export type Rarity = 'starter' | 'common' | 'rare' | 'mythic';
@@ -147,31 +149,31 @@ export function statsOf(d: CardDef, upgraded: boolean): CardStats {
 function fxText(f: Fx): string {
   switch (f.t) {
     case 'chain':
-      return `本回合每翻出过一张【${KIND_NAME[f.kind]}】牌，进度 +${f.per}`;
+      return t('本回合每翻出过一张【{kind}】牌，进度 +{per}', { kind: t(KIND_NAME[f.kind]), per: f.per });
     case 'afterKind':
-      return `上一张是【${KIND_NAME[f.kind]}】牌：进度 +${f.bonus}`;
+      return t('上一张是【{kind}】牌：进度 +{bonus}', { kind: t(KIND_NAME[f.kind]), bonus: f.bonus });
     case 'nth':
-      return `是本回合第 ${f.n} 张或更后：进度 +${f.bonus}`;
+      return t('是本回合第 {n} 张或更后：进度 +{bonus}', { n: f.n, bonus: f.bonus });
     case 'cap':
-      return `本回合噪音上限 +${f.add}`;
+      return t('本回合噪音上限 +{add}', { add: f.add });
     case 'peek':
-      return '亮出牌库顶的一张';
+      return t('亮出牌库顶的一张');
     case 'noiseScale':
-      return `进度 + 本回合当前噪音${f.mul === 1 ? '' : ` ×${f.mul}`}`;
+      return f.mul === 1 ? t('进度 + 本回合当前噪音') : t('进度 + 本回合当前噪音 ×{mul}', { mul: f.mul });
     case 'perLoot':
-      return `本回合每翻出过一张战利品，进度 +${f.bonus}`;
+      return t('本回合每翻出过一张战利品，进度 +{bonus}', { bonus: f.bonus });
     case 'silenceNextLoot':
-      return '本回合下一张战利品不出声';
+      return t('本回合下一张战利品不出声');
     case 'appraise':
-      return `上一张是战利品：它本局售价 +${f.pct}%`;
+      return t('上一张是战利品：它本局售价 +{pct}%', { pct: f.pct });
     case 'quiet':
-      return `翻出后噪音不超过 ${f.max}：进度 +${f.bonus}`;
+      return t('翻出后噪音不超过 {max}：进度 +{bonus}', { max: f.max, bonus: f.bonus });
     case 'bustShield':
-      return '本回合爆牌也不丢进度';
+      return t('本回合爆牌也不丢进度');
     case 'sacrifice':
-      return `可销毁本回合翻出的一张战利品：抹掉它的噪音，进度 +${f.bonus}`;
+      return t('可销毁本回合翻出的一张战利品：抹掉它的噪音，进度 +{bonus}', { bonus: f.bonus });
     case 'cool':
-      return `收手时本回合噪音不超过 ${f.max}：警戒 -1`;
+      return t('收手时本回合噪音不超过 {max}：警戒 -1', { max: f.max });
   }
 }
 
@@ -179,13 +181,13 @@ function fxText(f: Fx): string {
 export function describe(d: CardDef, upgraded: boolean): string[] {
   const st = statsOf(d, upgraded);
   const lines = st.fx.map(fxText);
-  if (st.dist > 0) lines.push(`奔逃时多走 ${st.dist} 步`);
-  if (d.exhaust) lines.push('一次性');
+  if (st.dist > 0) lines.push(t('奔逃时多走 {dist} 步', { dist: st.dist }));
+  if (d.exhaust) lines.push(t('一次性'));
   return lines;
 }
 
 export function describeLoot(l: LootDef): string[] {
-  const lines = ['没有用处，只会出声'];
-  if (l.fragile) lines.push('易碎：爆牌时在场 → 售价减半');
+  const lines = [t('没有用处，只会出声')];
+  if (l.fragile) lines.push(t('易碎：爆牌时在场 → 售价减半'));
   return lines;
 }

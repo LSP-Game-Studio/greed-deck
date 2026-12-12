@@ -7,6 +7,7 @@
 // 地址参数：?seed=数字（固定随机）  ?fresh=1（不读存档）  ?mute=1  ?fast=1（动画一步到位，QA 用）
 // 调试：window.__game（state / act / busy / find / cheat……）。
 import type { Renderer } from '@dream/engine';
+import { t } from '@dream/i18n';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, Ui, UiProbe } from '@dream/ui';
 import {
@@ -414,7 +415,7 @@ export class Game implements HudHost {
       switch (e.t) {
         case 'enter':
           this.scene.clearRow();
-          this.say(e.room.rest ? '通风管道：喘口气' : `潜入：${e.room.name}`, C.cyan);
+          this.say(e.room.rest ? t('通风管道：喘口气') : t('潜入：{room}', { room: t(e.room.name) }), C.cyan);
           break;
         case 'shuffle':
           this.at(d, () => this.sound.shuffle());
@@ -446,7 +447,7 @@ export class Game implements HudHost {
           this.at(d, () => (this.dirty = true));
           break;
         case 'appraise':
-          this.at(d, () => this.say(`鉴定：${lootDef(cardOf(s, e.uid).id).name} 售价 +${e.pct}%`, C.gold));
+          this.at(d, () => this.say(t('鉴定：{name} 售价 +{pct}%', { name: t(lootDef(cardOf(s, e.uid).id).name), pct: e.pct }), C.gold));
           break;
         case 'pending':
           break;
@@ -465,7 +466,7 @@ export class Game implements HudHost {
           this.at(d, () => {
             this.scene.tossCard(e.uid);
             this.sound.drop();
-            this.say(`割肉：丢掉了 $${e.value}`, C.orange, 1.1);
+            this.say(t('割肉：丢掉了 ${value}', { value: e.value }), C.orange, 1.1);
           });
           d += 0.2;
           break;
@@ -476,7 +477,7 @@ export class Game implements HudHost {
             this.scene.sparks([1, 0.25, 0.1], 60);
             this.shake = Math.max(this.shake, 0.02);
             this.sound.bust();
-            this.say(e.shielded ? '爆牌！烟雾弹保住了进度' : e.lost > 0 ? `爆牌！这回合的 ${e.lost} 白干了` : '爆牌！', C.red, 1.7);
+            this.say(e.shielded ? t('爆牌！烟雾弹保住了进度') : e.lost > 0 ? t('爆牌！这回合的 {lost} 白干了', { lost: e.lost }) : t('爆牌！'), C.red, 1.7);
             this.dirty = true;
           });
           d += 0.85;
@@ -496,8 +497,8 @@ export class Game implements HudHost {
             if (e.delta > 0) {
               this.shake = Math.max(this.shake, 0.01);
               this.scene.flash([1, 0.1, 0.05], 3, 0.4);
-              this.say(e.why === 'overtime' ? `超时！警戒 +${e.delta}` : `进门就响：警戒 +${e.delta}`, C.red, 1.5);
-            } else this.say('风头过去了一点：警戒 −1', C.green, 1.4);
+              this.say(e.why === 'overtime' ? t('超时！警戒 +{delta}', { delta: e.delta }) : t('进门就响：警戒 +{delta}', { delta: e.delta }), C.red, 1.5);
+            } else this.say(t('风头过去了一点：警戒 −1'), C.green, 1.4);
             this.dirty = true;
           });
           d += 0.35;
@@ -507,7 +508,7 @@ export class Game implements HudHost {
             this.sound.cleared();
             this.scene.sparks([1, 0.85, 0.35], 70);
             this.scene.flash([1, 0.8, 0.4], 3, 0.4);
-            this.say(e.cash > 0 ? `得手！手脚快，顺手摸了 $${e.cash}` : '得手！', C.gold, 1.8);
+            this.say(e.cash > 0 ? t('得手！手脚快，顺手摸了 ${cash}', { cash: e.cash }) : t('得手！'), C.gold, 1.8);
             this.dirty = true;
           });
           d += 0.5;
@@ -527,7 +528,7 @@ export class Game implements HudHost {
           break;
         case 'escape':
           this.scene.clearRow();
-          this.say(`奔逃！跑够 ${e.need} 步`, C.orange, 1.8);
+          this.say(t('奔逃！跑够 {need} 步', { need: e.need }), C.orange, 1.8);
           break;
         case 'extracted':
           this.at(d, () => {
@@ -624,7 +625,7 @@ export class Game implements HudHost {
       else if (e.code === 'KeyM') {
         this.sound.unlock();
         const muted = this.sound.toggleMute();
-        this.say(muted ? '静音' : '声音开', C.inkSoft, 0.9);
+        this.say(muted ? t('静音') : t('声音开'), C.inkSoft, 0.9);
       }
     });
   }

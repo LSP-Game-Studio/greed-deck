@@ -1,3 +1,4 @@
+// i18n: strings
 // 关卡表和调参：一趟最多 TIERS 层，每层三条路任选一条。数值是 tools/sim 跑出来的（docs/设计.md 里有验收表）。
 import { CARD_LIST } from './cards';
 import type { Rarity } from './cards';

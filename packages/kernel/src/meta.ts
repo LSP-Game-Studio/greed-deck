@@ -2,6 +2,7 @@
 //
 // 代价是真的：被抓时，这一趟没上保险的战利品、新拿的牌、带进去的装备牌全部没收。班底的 10 张丢不了。
 // 局外的升级只加"能选的东西"（多带一张、多一格保险、多一次手法），不削减风险本身。
+import { t } from '@dream/i18n';
 import { CARD_LIST, cardDef, lootDef } from './cards';
 import { createRaid, lootValue } from './raid';
 import type { GadgetCharges, GadgetId, RaidState } from './raid';
@@ -121,8 +122,8 @@ function no(why: string): MetaResult {
 
 export function buyCard(m: Meta, index: number): MetaResult {
   const it = m.market[index];
-  if (it === undefined || it.sold) return no('这件已经卖掉了');
-  if (m.cash < it.price) return no(`钱不够（要 $${it.price}）`);
+  if (it === undefined || it.sold) return no(t('这件已经卖掉了'));
+  if (m.cash < it.price) return no(t('钱不够（要 ${price}）', { price: it.price }));
   m.cash -= it.price;
   it.sold = true;
   const c = addToStash(m, it.id, false);
@@ -131,7 +132,7 @@ export function buyCard(m: Meta, index: number): MetaResult {
 }
 
 export function rerollMarket(m: Meta): MetaResult {
-  if (m.cash < PRICES.reroll) return no(`钱不够（要 $${PRICES.reroll}）`);
+  if (m.cash < PRICES.reroll) return no(t('钱不够（要 ${price}）', { price: PRICES.reroll }));
   m.cash -= PRICES.reroll;
   rollMarket(m);
   return OK;
@@ -139,9 +140,9 @@ export function rerollMarket(m: Meta): MetaResult {
 
 export function upgradeCard(m: Meta, uid: number): MetaResult {
   const c = m.stash.find((x) => x.uid === uid);
-  if (c === undefined) return no('仓库里没有这张牌');
-  if (c.up) return no('已经强化过了');
-  if (m.cash < PRICES.upgrade) return no(`钱不够（要 $${PRICES.upgrade}）`);
+  if (c === undefined) return no(t('仓库里没有这张牌'));
+  if (c.up) return no(t('已经强化过了'));
+  if (m.cash < PRICES.upgrade) return no(t('钱不够（要 ${price}）', { price: PRICES.upgrade }));
   m.cash -= PRICES.upgrade;
   c.up = true;
   return OK;
@@ -153,8 +154,8 @@ export function toggleLoadout(m: Meta, uid: number): MetaResult {
     m.loadout.splice(i, 1);
     return OK;
   }
-  if (!m.stash.some((x) => x.uid === uid)) return no('仓库里没有这张牌');
-  if (m.loadout.length >= m.gearSlots) return no(`最多带 ${m.gearSlots} 张装备牌`);
+  if (!m.stash.some((x) => x.uid === uid)) return no(t('仓库里没有这张牌'));
+  if (m.loadout.length >= m.gearSlots) return no(t('最多带 {slots} 张装备牌', { slots: m.gearSlots }));
   m.loadout.push(uid);
   return OK;
 }
@@ -165,8 +166,8 @@ export function safeSlotPrice(m: Meta): number | null {
 
 export function buySafeSlot(m: Meta): MetaResult {
   const price = safeSlotPrice(m);
-  if (price === null) return no('保险箱已经到顶了');
-  if (m.cash < price) return no(`钱不够（要 $${price}）`);
+  if (price === null) return no(t('保险箱已经到顶了'));
+  if (m.cash < price) return no(t('钱不够（要 ${price}）', { price }));
   m.cash -= price;
   m.safeSlots++;
   return OK;
@@ -178,8 +179,8 @@ export function gearSlotPrice(m: Meta): number | null {
 
 export function buyGearSlot(m: Meta): MetaResult {
   const price = gearSlotPrice(m);
-  if (price === null) return no('装备栏已经到顶了');
-  if (m.cash < price) return no(`钱不够（要 $${price}）`);
+  if (price === null) return no(t('装备栏已经到顶了'));
+  if (m.cash < price) return no(t('钱不够（要 ${price}）', { price }));
   m.cash -= price;
   m.gearSlots++;
   return OK;
@@ -191,8 +192,8 @@ export function gadgetPrice(m: Meta, id: GadgetId): number | null {
 
 export function buyGadget(m: Meta, id: GadgetId): MetaResult {
   const price = gadgetPrice(m, id);
-  if (price === null) return no('这个手法已经到顶了');
-  if (m.cash < price) return no(`钱不够（要 $${price}）`);
+  if (price === null) return no(t('这个手法已经到顶了'));
+  if (m.cash < price) return no(t('钱不够（要 ${price}）', { price }));
   m.cash -= price;
   m.gadgets[id]++;
   return OK;

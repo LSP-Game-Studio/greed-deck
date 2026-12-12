@@ -1,7 +1,17 @@
 // 3D 牌的贴图：一张图左半是牌面、右半是牌背，2D 画布现画（没有美术资源）。台面的"蓝图"也在这里画。
 // 牌面只放远看也认得出的东西：左上噪音、右上进度、中间一个大字、下面牌名；细则在界面的提示里。
+import { isSourceLanguage, t } from '@dream/i18n';
 import { cardDef, lootDef, statsOf } from '@greed/kernel';
 import { FONT_FAMILY, KIND_HEX, LOOT_HEX } from './theme';
+
+function fitFont(g: Ctx, text: string, weight: number, maxPx: number, minPx: number, maxW: number): string {
+  for (let px = maxPx; px >= minPx; px -= 2) {
+    const f = `${weight} ${px}px ${FONT_FAMILY}`;
+    g.font = f;
+    if (g.measureText(text).width <= maxW) return f;
+  }
+  return `${weight} ${minPx}px ${FONT_FAMILY}`;
+}
 
 export const CARD_TEX_W = 768;
 export const CARD_TEX_H = 528;
@@ -79,10 +89,11 @@ function paintBack(g: Ctx, x0: number): void {
   g.strokeStyle = '#8A6A14';
   g.stroke();
   g.fillStyle = '#5A430A';
-  g.font = `900 62px ${FONT_FAMILY}`;
+  const backMark = t('贪');
+  g.font = isSourceLanguage() ? `900 62px ${FONT_FAMILY}` : fitFont(g, backMark, 900, 36, 22, 132);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('贪', 0, 4);
+  g.fillText(backMark, 0, isSourceLanguage() ? 4 : 2);
   g.restore();
   roundRect(g, x0 + 26, 26, w - 52, h - 52, 18);
   g.strokeStyle = 'rgba(242, 201, 76, 0.55)';
@@ -119,31 +130,37 @@ function paintToolFace(g: Ctx, id: string, up: boolean): void {
   g.fill();
   g.restore();
   // 中间的大字
+  const glyph = isSourceLanguage() ? t(k.glyph) : t(k.glyph).toUpperCase();
   g.fillStyle = k.main;
-  g.font = `900 190px ${FONT_FAMILY}`;
+  g.font = isSourceLanguage() ? `900 190px ${FONT_FAMILY}` : fitFont(g, glyph, 900, 96, 48, w - 84);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(k.glyph, w / 2, h * 0.48);
+  g.fillText(glyph, w / 2, h * 0.48);
   // 左上：噪音；右上：进度
   const quiet = st.noise <= 0;
   badge(g, 74, 84, 52, quiet ? '#12512E' : st.noise >= 3 ? '#B3261E' : '#8A4B12', quiet ? '#59D68A' : st.noise >= 3 ? '#FF8A80' : '#FFB05C', `${st.noise}`, '#FFFFFF');
   badge(g, w - 74, 84, 52, '#0E1826', k.main, `${st.progress}`, k.ink);
-  g.font = `700 26px ${FONT_FAMILY}`;
+  const noiseLabel = t('噪音');
+  const progLabel = t('进度');
   g.fillStyle = 'rgba(255,255,255,0.75)';
-  g.fillText('噪音', 74, 158);
-  g.fillText('进度', w - 74, 158);
+  g.font = isSourceLanguage() ? `700 26px ${FONT_FAMILY}` : fitFont(g, noiseLabel, 700, 22, 16, 118);
+  g.fillText(noiseLabel, 74, 158);
+  g.font = isSourceLanguage() ? `700 26px ${FONT_FAMILY}` : fitFont(g, progLabel, 700, 22, 16, 118);
+  g.fillText(progLabel, w - 74, 158);
   // 牌名
   roundRect(g, 30, h - 142, w - 60, 84, 16);
   g.fillStyle = 'rgba(5, 8, 13, 0.78)';
   g.fill();
   g.fillStyle = up ? '#F2C94C' : '#F4F7FB';
-  g.font = `800 ${d.name.length >= 5 ? 44 : 52}px ${FONT_FAMILY}`;
-  g.fillText(d.name + (up ? '+' : ''), w / 2, h - 98);
+  const cardTitle = t(d.name) + (up ? '+' : '');
+  g.font = isSourceLanguage() ? `800 ${d.name.length >= 5 ? 44 : 52}px ${FONT_FAMILY}` : fitFont(g, cardTitle, 800, 38, 22, w - 84);
+  g.fillText(cardTitle, w / 2, h - 98);
   // 有特殊效果的角标
   if (st.fx.length > 0 || st.dist > 0 || d.exhaust) {
+    const tagText = d.exhaust ? t('◆ 一次性 ◆') : t('◆ 有效果 ◆');
     g.fillStyle = k.main;
-    g.font = `700 24px ${FONT_FAMILY}`;
-    g.fillText(d.exhaust ? '◆ 一次性 ◆' : '◆ 有效果 ◆', w / 2, h - 36);
+    g.font = isSourceLanguage() ? `700 24px ${FONT_FAMILY}` : fitFont(g, tagText, 700, 22, 16, w - 64);
+    g.fillText(tagText, w / 2, h - 36);
   }
 }
 
@@ -175,15 +192,17 @@ function paintLootFace(g: Ctx, id: string, broken: boolean): void {
     g.fill();
   }
   g.restore();
+  const glyph = isSourceLanguage() ? t(k.glyph) : t(k.glyph).toUpperCase();
   g.fillStyle = k.ink;
-  g.font = `900 200px ${FONT_FAMILY}`;
+  g.font = isSourceLanguage() ? `900 200px ${FONT_FAMILY}` : fitFont(g, glyph, 900, 96, 48, w - 84);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(k.glyph, w / 2, h * 0.47);
+  g.fillText(glyph, w / 2, h * 0.47);
   badge(g, 74, 84, 52, '#B3261E', '#FFFFFF', `${l.noise}`, '#FFFFFF');
-  g.font = `800 26px ${FONT_FAMILY}`;
+  const noiseLabel = t('噪音');
+  g.font = isSourceLanguage() ? `800 26px ${FONT_FAMILY}` : fitFont(g, noiseLabel, 800, 22, 16, 118);
   g.fillStyle = k.ink;
-  g.fillText('噪音', 74, 158);
+  g.fillText(noiseLabel, 74, 158);
   // 右上：售价
   roundRect(g, w - 176, 46, 150, 62, 14);
   g.fillStyle = 'rgba(5, 8, 13, 0.82)';
@@ -195,11 +214,13 @@ function paintLootFace(g: Ctx, id: string, broken: boolean): void {
   g.fillStyle = 'rgba(5, 8, 13, 0.82)';
   g.fill();
   g.fillStyle = '#F4F7FB';
-  g.font = `800 ${l.name.length >= 5 ? 42 : 52}px ${FONT_FAMILY}`;
-  g.fillText(l.name, w / 2, h - 98);
+  const lootTitle = t(l.name);
+  g.font = isSourceLanguage() ? `800 ${l.name.length >= 5 ? 42 : 52}px ${FONT_FAMILY}` : fitFont(g, lootTitle, 800, 38, 22, w - 84);
+  g.fillText(lootTitle, w / 2, h - 98);
+  const tagText = broken ? t('✕ 已经碎了 ✕') : l.fragile ? t('◆ 易碎 ◆') : t('◆ 赃物 ◆');
   g.fillStyle = k.ink;
-  g.font = `800 24px ${FONT_FAMILY}`;
-  g.fillText(broken ? '✕ 已经碎了 ✕' : l.fragile ? '◆ 易碎 ◆' : '◆ 赃物 ◆', w / 2, h - 36);
+  g.font = isSourceLanguage() ? `800 24px ${FONT_FAMILY}` : fitFont(g, tagText, 800, 22, 16, w - 64);
+  g.fillText(tagText, w / 2, h - 36);
 }
 
 function read(canvas: OffscreenCanvas, g: Ctx): Pixels {
@@ -301,8 +322,8 @@ export function matPixels(zones: { deck: [number, number, number, number]; disca
     g.textBaseline = 'bottom';
     g.fillText(label, x + zw / 2, y - 10);
   };
-  zone(zones.deck, '牌 库', 'rgba(242, 201, 76, 0.75)');
-  zone(zones.discard, '弃 牌', 'rgba(159, 176, 200, 0.6)');
-  zone(zones.row, '本 回 合 翻 开 的 牌', 'rgba(90, 209, 230, 0.55)');
+  zone(zones.deck, t('牌 库'), 'rgba(242, 201, 76, 0.75)');
+  zone(zones.discard, t('弃 牌'), 'rgba(159, 176, 200, 0.6)');
+  zone(zones.row, t('本 回 合 翻 开 的 牌'), 'rgba(90, 209, 230, 0.55)');
   return read(canvas, g);
 }
