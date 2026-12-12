@@ -4,7 +4,7 @@
 //           右：牌库构成（算牌用）；下：翻牌 / 收手 / 手法
 //   选路、分赃、待定的选择（抛砖引玉、奔逃割肉）、结算：盖在台子上面的面板
 // 每帧在变的数（噪音条、进度条）是 Cell：改了只改实例行，不对账、不布局；别的在 Game 每做一步之后整棵重建。
-import { t } from '@dream/i18n';
+import { isSourceLanguage, t } from '@dream/i18n';
 import { bar, box, col, row, scroll, spacer, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
@@ -126,6 +126,7 @@ interface ButtonOpts {
   w?: number | `${number}%`;
   h?: number;
   size?: number;
+  padX?: number;
   sub?: string;
   key?: string;
   grow?: number;
@@ -144,7 +145,7 @@ function button(id: string, label: string, onTap: () => void, o: ButtonOpts = {}
     {
       id,
       key: o.key ?? id,
-      layout: { width: o.w ?? 'auto', height: o.h ?? 46, padding: [0, 18], align: 'center', justify: 'center', gap: 1, shrink: 0, ...(o.grow !== undefined ? { grow: o.grow } : {}) },
+      layout: { width: o.w ?? 'auto', height: o.h ?? 46, padding: [0, o.padX ?? 18], align: 'center', justify: 'center', gap: 1, shrink: 0, ...(o.grow !== undefined ? { grow: o.grow } : {}) },
       look: { fill, radius: 10, border: { width: 1.5, color: edge } },
       states: { hover: { fill: hover }, press: { fill: C.buttonPress }, disabled: { fill: C.disabled, border: { width: 1.5, color: C.edge } } },
       ...(o.disabled === true ? { disabled: true } : {}),
@@ -211,8 +212,16 @@ function toolCard(id: string, up: boolean, o: { key: string; w?: number; footer?
     [
       box({ layout: { height: 6 }, look: { fill: color, radius: 3 } }),
       col({ layout: { padding: [8, 12, 10, 12], gap: 6 } }, [
-        row({ layout: { gap: 6, align: 'center' } }, [T(t(d.name) + (up ? '+' : ''), 18, up ? C.gold : C.ink, 700, { wrap: false }), spacer(), tag(t(KIND_NAME[d.kind]), color)]),
-        row({ layout: { gap: 10 } }, [T(t('噪音 {noise}', { noise: st.noise }), 14, st.noise >= 3 ? C.red : st.noise <= 0 ? C.green : C.orange, 700), T(t('进度 {progress}', { progress: st.progress }), 14, C.ink, 700), ...(st.dist > 0 ? [T(t('步 +{dist}', { dist: st.dist }), 14, C.green, 700)] : [])]),
+        row({ layout: { gap: 6, align: 'center' } }, [
+          T(t(d.name) + (up ? '+' : ''), isSourceLanguage() ? 18 : 15, up ? C.gold : C.ink, 700, { wrap: false }),
+          spacer(),
+          tag(t(KIND_NAME[d.kind]), color, isSourceLanguage() ? 12 : 11),
+        ]),
+        row({ layout: { gap: isSourceLanguage() ? 10 : 7 } }, [
+          T(t('噪音 {noise}', { noise: st.noise }), isSourceLanguage() ? 14 : 13, st.noise >= 3 ? C.red : st.noise <= 0 ? C.green : C.orange, 700, { wrap: false }),
+          T(t('进度 {progress}', { progress: st.progress }), isSourceLanguage() ? 14 : 13, C.ink, 700, { wrap: false }),
+          ...(st.dist > 0 ? [T(t('步 +{dist}', { dist: st.dist }), isSourceLanguage() ? 14 : 13, C.green, 700, { wrap: false })] : []),
+        ]),
         col({ layout: { gap: 2, minHeight: 58 } }, lines.length > 0 ? lines.map((l, i) => T(l, 13, C.inkSoft, 400, { key: `l${i}` })) : [T(t('朴实的工具'), 13, C.inkDim)]),
         ...(o.footer ?? []),
       ]),
@@ -709,8 +718,8 @@ function hideoutScreen(h: HudHost): UiNode {
       picked: on,
       footer: [
         row({ layout: { gap: 6 } }, [
-          button(`btn-loadout-${c.uid}`, on ? t('卸下') : t('带上'), () => h.act('loadout', c.uid), { kind: on ? 'plain' : 'good', disabled: !on && full, h: 34, size: 14, grow: 1 }),
-          button(`btn-upgrade-${c.uid}`, c.up ? t('已强化') : t('强化 {price}', { price: money(PRICES.upgrade) }), () => h.act('upgrade', c.uid), { disabled: c.up || m.cash < PRICES.upgrade, h: 34, size: 13 }),
+          button(`btn-loadout-${c.uid}`, on ? t('卸下') : t('带上'), () => h.act('loadout', c.uid), { kind: on ? 'plain' : 'good', disabled: !on && full, h: 34, size: isSourceLanguage() ? 14 : 13, ...(isSourceLanguage() ? {} : { padX: 8 }), grow: 1 }),
+          button(`btn-upgrade-${c.uid}`, c.up ? t('已强化') : t('强化 {price}', { price: money(PRICES.upgrade) }), () => h.act('upgrade', c.uid), { disabled: c.up || m.cash < PRICES.upgrade, h: 34, size: 13, ...(isSourceLanguage() ? {} : { padX: 10 }) }),
         ]),
       ],
     });
