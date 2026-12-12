@@ -1,7 +1,7 @@
 // 整趟流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作（鼠标点界面上的按钮、键盘翻牌）走一遍：
 //   据点 → 出发 → 选路 → 翻牌 → 收手 → 爆牌 → 得手 → 分赃（拿、选牌、上保险）→ 选路 → 撤离 → 奔逃（割肉）→ 结算 → 黑市；
 //   再开一趟走到被抓。每一步对一下状态（window.__game.state()），关键画面截图到 apps/web/qa/out/。
-// 用法：node apps/web/qa/raid.mjs [--headed] [--size 1600x900]
+// 用法：node apps/web/qa/raid.mjs [--headed] [--size 1600x900] [--lang zh|en] [--out <dir>]
 // 牌序用调试接口摆（cheat.stack）：只为了让"爆牌""割肉"这些画面每次都出现；操作本身走的是真实的输入。
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -11,13 +11,20 @@ import { createServer } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
-const outDir = join(here, 'out');
+const argv = process.argv.slice(2);
+const argVal = (flag) => {
+  const i = argv.indexOf(flag);
+  return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : null;
+};
+const outArg = argVal('--out');
+const outDir = outArg ? resolve(process.cwd(), outArg) : join(here, 'out');
 mkdirSync(outDir, { recursive: true });
 
-const argv = process.argv.slice(2);
 const headed = argv.includes('--headed');
-const sizeArg = argv[argv.indexOf('--size') + 1];
-const [width, height] = (argv.includes('--size') && sizeArg ? sizeArg : '1600x900').split('x').map(Number);
+const sizeArg = argVal('--size');
+const [width, height] = (sizeArg ?? '1600x900').split('x').map(Number);
+const langArg = argVal('--lang');
+const langQuery = langArg ? `&lang=${encodeURIComponent(langArg)}` : '';
 
 function findBrowser() {
   const candidates = [
@@ -111,7 +118,7 @@ try {
     if (m.type() === 'error' || m.type() === 'warn' || m.type() === 'warning') problems.push(`[console.${m.type()}] ${m.text()}`);
   });
   page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));
-  await page.goto(`${base}/?seed=7&fresh=1&mute=1`, { waitUntil: 'load' });
+  await page.goto(`${base}/?seed=7&fresh=1&mute=1${langQuery}`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true || typeof window.__error === "string"', { timeout: 60000 });
   const err = await page.evaluate('window.__error ?? null');
   if (err) throw new Error(err);
@@ -245,13 +252,13 @@ try {
   await shot('16-hideout-market');
 
   // ── 存档：刷新之后钱还在 ──
-  await page.goto(`${base}/?seed=7&mute=1`, { waitUntil: 'load' });
+  await page.goto(`${base}/?seed=7&mute=1${langQuery}`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true || typeof window.__error === "string"', { timeout: 60000 });
   s = await state();
   check('不带 fresh 重新打开：是一份新存档还是读到的存档都要起得来', s.screen === 'hideout');
 
   // ── 再开一趟：走到被抓 ──
-  await page.goto(`${base}/?seed=9&fresh=1&mute=1`, { waitUntil: 'load' });
+  await page.goto(`${base}/?seed=9&fresh=1&mute=1${langQuery}`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true', { timeout: 60000 });
   await sleep(300);
   await click('btn-start');
@@ -278,7 +285,7 @@ try {
   await shot('18-caught');
 
   // ── 机器人连打三趟（动画快进）：把没专门点到的路也走一走——通风管、红房、手法、抛砖引玉、牌库翻空了洗回来 ──
-  await page.goto(`${base}/?seed=21&fresh=1&mute=1&fast=1`, { waitUntil: 'load' });
+  await page.goto(`${base}/?seed=21&fresh=1&mute=1&fast=1${langQuery}`, { waitUntil: 'load' });
   await page.waitForFunction('window.__ready === true', { timeout: 60000 });
   await cheat('cash', 5000);
   await sleep(100);

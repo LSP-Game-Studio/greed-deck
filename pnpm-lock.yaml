@@ -35,6 +35,9 @@ importers:
       '@dream/engine':
         specifier: workspace:*
         version: link:../../engine/packages/engine
+      '@dream/i18n':
+        specifier: workspace:*
+        version: link:../../engine/packages/i18n
       '@greed/game':
         specifier: workspace:*
         version: link:../../packages/game
@@ -133,6 +136,9 @@ importers:
       '@dream/format':
         specifier: workspace:*
         version: link:../../engine/packages/format
+      '@dream/i18n':
+        specifier: workspace:*
+        version: link:../../engine/packages/i18n
       '@dream/procgen':
         specifier: workspace:*
         version: link:../../engine/packages/procgen
@@ -147,7 +153,11 @@ importers:
         specifier: workspace:*
         version: link:../../tools/sim
 
-  packages/kernel: {}
+  packages/kernel:
+    dependencies:
+      '@dream/i18n':
+        specifier: workspace:*
+        version: link:../../engine/packages/i18n
 
   tools/sim:
     dependencies:

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@dream/engine": "workspace:*",
+    "@dream/i18n": "workspace:*",
     "@greed/game": "workspace:*",
     "@greed/kernel": "workspace:*"
   },
